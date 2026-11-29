@@ -119,6 +119,22 @@ done
 mvn -pl benchmark-runner -am spring-boot:run
 ```
 
+## Mock run (no API key, no spend)
+
+Activate the `mock` Spring profile on the agents and on the runner to test the plumbing end-to-end: Postgres, sessions, fact consolidation, scoring and the report. With `mock`, a stub `ChatModel` replaces Claude:
+
+- Agent answers repeat the earlier user messages and remembered facts the agent can see, so recall passes only when the information is really in context. `none` fails cross-session checks; `full` and `smart` pass them.
+- Fact extraction adds each user message as a fact.
+- The judge passes any non-empty answer. It fails on purpose for the question in `mock.judge-fail-on`, so the `judge_error` path runs.
+- Tokens are estimated at about 4 characters per token.
+
+Pass rates and costs mean nothing in this mode; code-shaped checks such as `org.junit.jupiter` always fail. Use it after changing code, before paying for a real run.
+
+```bash
+# same as the local run above, plus:
+export SPRING_PROFILES_ACTIVE=mock RUN_ID=mock-1
+```
+
 ## Cost of one run
 
 2 scenarios × 3 variants × 1 repetition is roughly 40 Sonnet calls plus around 30 cheap Haiku calls (judge and memory extraction). That should come to well under a dollar, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.

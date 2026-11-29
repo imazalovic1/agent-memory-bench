@@ -1,0 +1,11 @@
+# Plumbing test without API spend: MockChatModel replaces the Claude judge (SPRING_PROFILES_ACTIVE=mock).
+spring:
+  ai:
+    model:
+      chat: none              # switch off the Anthropic auto-config
+    anthropic:
+      api-key: mock-not-used
+
+mock:
+  # dev-assistant s6 turn 2; the judge fails on it every time, to exercise judge_error
+  judge-fail-on: "the service name"

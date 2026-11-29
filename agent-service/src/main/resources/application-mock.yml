@@ -1,0 +1,7 @@
+# Plumbing test without API spend: MockChatModel replaces Claude (SPRING_PROFILES_ACTIVE=mock).
+spring:
+  ai:
+    model:
+      chat: none              # switch off the Anthropic auto-config
+    anthropic:
+      api-key: mock-not-used
