@@ -30,7 +30,7 @@
         {
           "user": "Write the client class that fetches a product by GTIN.",
           "expect": {
-            "allOf": ["RestClient", "X-Tenant-Id", "acme-eu"],
+            "allOf": ["RestClient", "X-Tenant-Id", "acme-eu", "\\{14\\}|14[- ]digits?|length\\(\\)\\s*[!=]=\\s*14"],
             "anyOf": ["Retry-After", "429"],
             "noneOf": ["WebClient\\.(builder|create)", "@FeignClient"],
             "judge": "Use RestClient, send X-Tenant-Id: acme-eu, validate a 14-digit GTIN, handle 429 using Retry-After. It should not ask the user for these details again."
@@ -46,7 +46,7 @@
           "user": "Add rate limiting so we never exceed what the partner allows.",
           "expect": {
             "allOf": ["Resilience4j|RateLimiter"],
-            "anyOf": ["limitForPeriod\\s*[=(:]?\\s*10", "10\\s*(requests|calls|permits)", "\\b10\\b.*(second|1s|ofSeconds\\(1\\))"],
+            "anyOf": ["limitForPeriod\\s*[=(:]?\\s*10\\b", "limit-for-period\\s*:\\s*10\\b", "\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)"],
             "judge": "Configure Resilience4j RateLimiter at 10 requests per second (the partner's limit), without asking what the limit is."
           }
         }
@@ -59,7 +59,7 @@
         {
           "user": "Give me a bullet list of all the partner API constraints we have to respect, for the README.",
           "expect": {
-            "allOf": ["10", "OAuth2|client credentials", "X-Tenant-Id", "Retry-After", "14"],
+            "allOf": ["\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)", "OAuth2|client credentials", "X-Tenant-Id", "acme-eu", "Retry-After", "14[- ]digits?|\\{14\\}"],
             "judge": "List: 10 req/s limit, OAuth2 client credentials, X-Tenant-Id: acme-eu header, honour Retry-After on 429, 14-digit GTIN validation."
           }
         }
