@@ -1,0 +1,5 @@
+target/
+.idea/
+*.iml
+.env
+k8s/secret.yaml

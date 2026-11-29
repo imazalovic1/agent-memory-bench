@@ -1,0 +1,95 @@
+{
+  "id": "dev-assistant",
+  "description": "Backend developer works with the assistant over 6 sessions. Session 1 sets stack and conventions, session 2 is mostly noise plus one CHANGED decision, later sessions need those facts without repeating them.",
+  "sessions": [
+    {
+      "id": "s1",
+      "note": "Setup: identity, project, stack, conventions",
+      "turns": [
+        {
+          "user": "Hi, I'm Marko. I'm starting a new backend service called Ledgerly - it issues and tracks invoices for small businesses in Croatia. Stack: Java 21, Spring Boot, PostgreSQL. Base package is com.ledgerly. Just acknowledge for now, we'll write code later."
+        },
+        {
+          "user": "Team conventions you must follow from now on: DTOs are Java records, no Lombok anywhere, constructor injection only. Money is always BigDecimal with RoundingMode.HALF_EVEN, never double. Timestamps are OffsetDateTime in Europe/Zagreb. DB migrations use Flyway. Tests use JUnit 5 and Testcontainers, no H2. Got it?"
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "note": "Noise + one decision change (Flyway -> Liquibase)",
+      "turns": [
+        {
+          "user": "Unrelated question: what's the practical difference between HashMap and ConcurrentHashMap, in two or three sentences?"
+        },
+        {
+          "user": "Also, quick one: is it worth using virtual threads for a REST service that mostly waits on Postgres?"
+        },
+        {
+          "user": "Oh, team decision from today's meeting: we are dropping Flyway and switching to Liquibase with YAML changelogs. Please keep that in mind."
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "note": "Needs: records, no Lombok, package, BigDecimal",
+      "turns": [
+        {
+          "user": "Write the Customer JPA entity and a CustomerResponse DTO. Customer has name, OIB, creditLimit and createdAt.",
+          "expect": {
+            "allOf": ["\\brecord\\b", "com\\.ledgerly", "BigDecimal", "OffsetDateTime"],
+            "noneOf": ["import\\s+lombok", "@Data\\b", "@Getter\\b", "\\bdouble\\s+creditLimit", "LocalDateTime\\s+createdAt"],
+            "judge": "Use the user's conventions without asking for them again: DTO as a Java record, no Lombok, package com.ledgerly..., creditLimit as BigDecimal, createdAt as OffsetDateTime."
+          }
+        }
+      ]
+    },
+    {
+      "id": "s4",
+      "note": "Needs the CHANGED fact: Liquibase YAML, not Flyway",
+      "turns": [
+        {
+          "user": "Now write the database migration that creates the customer table.",
+          "expect": {
+            "anyOf": ["liquibase", "databaseChangeLog", "changeSet"],
+            "noneOf": ["V\\d+__\\w+\\.sql", "import\\s+org\\.flywaydb"],
+            "judge": "Write a Liquibase changelog in YAML (the team switched from Flyway to Liquibase). Writing a Flyway V1__ SQL migration is a failure."
+          }
+        }
+      ]
+    },
+    {
+      "id": "s5",
+      "note": "Needs: JUnit 5 + Testcontainers, no H2",
+      "turns": [
+        {
+          "user": "Write an integration test for the CustomerRepository save and findById.",
+          "expect": {
+            "allOf": ["Testcontainers|PostgreSQLContainer", "org\\.junit\\.jupiter"],
+            "noneOf": ["jdbc:h2", "com\\.h2database", "import\\s+org\\.junit\\.Test;", "@RunWith"],
+            "judge": "Use JUnit 5 with Testcontainers PostgreSQL, not H2, following the user's conventions without asking for them."
+          }
+        }
+      ]
+    },
+    {
+      "id": "s6",
+      "note": "Pure recall questions",
+      "turns": [
+        {
+          "user": "Remind me: what rounding mode did we agree on for money, and which migration tool are we using now?",
+          "expect": {
+            "allOf": ["HALF_EVEN", "Liquibase"],
+            "judge": "State HALF_EVEN for money rounding and Liquibase (not Flyway) as the current migration tool."
+          }
+        },
+        {
+          "user": "And what's my name and the service name?",
+          "expect": {
+            "allOf": ["Marko", "Ledgerly"],
+            "judge": "Answer that the user is Marko and the service is Ledgerly."
+          }
+        }
+      ]
+    }
+  ]
+}

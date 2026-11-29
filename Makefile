@@ -1,0 +1,64 @@
+NS        := memorybench
+CLUSTER   := memorybench
+RUN_ID    ?= $(shell date +%Y%m%d-%H%M)
+DB_USER   ?= memorybench
+DB_PASSWORD ?= memorybench
+
+.PHONY: cluster build load secret deploy status bench logs results facts port-forward clean
+
+cluster:            ## Create a local 3-node kind cluster
+	kind create cluster --config k8s/kind-config.yaml
+
+build:              ## Build both images
+	docker build --build-arg MODULE=agent-service    -t memorybench/agent-service:dev .
+	docker build --build-arg MODULE=benchmark-runner -t memorybench/benchmark-runner:dev .
+
+load:               ## Push local images into kind (no registry needed)
+	kind load docker-image memorybench/agent-service:dev    --name $(CLUSTER)
+	kind load docker-image memorybench/benchmark-runner:dev --name $(CLUSTER)
+
+secret:             ## Create the Secret from your shell's ANTHROPIC_API_KEY
+	@test -n "$$ANTHROPIC_API_KEY" || (echo "export ANTHROPIC_API_KEY first" && exit 1)
+	kubectl apply -f k8s/00-namespace.yaml
+	kubectl -n $(NS) create secret generic memorybench-secrets \
+	  --from-literal=ANTHROPIC_API_KEY="$$ANTHROPIC_API_KEY" \
+	  --from-literal=DB_USER=$(DB_USER) \
+	  --from-literal=DB_PASSWORD=$(DB_PASSWORD) \
+	  --dry-run=client -o yaml | kubectl apply -f -
+
+deploy:             ## Postgres + 3 agents
+	kubectl apply -k k8s/
+	kubectl -n $(NS) rollout status statefulset/postgres --timeout=180s
+	kubectl -n $(NS) rollout status deployment/agent-none deployment/agent-full deployment/agent-smart --timeout=300s
+
+status:
+	kubectl -n $(NS) get pods,svc,jobs,pvc
+
+bench:              ## Run the benchmark as a Kubernetes Job
+	-kubectl -n $(NS) delete job benchmark --ignore-not-found
+	sed "s/RUN_ID_PLACEHOLDER/$(RUN_ID)/" k8s/30-benchmark-job.yaml | kubectl apply -f -
+	@echo "Run id: $(RUN_ID)  ->  make logs"
+
+logs:               ## Follow the benchmark (results table is printed at the end)
+	kubectl -n $(NS) wait --for=condition=Ready pod -l job-name=benchmark --timeout=120s || true
+	kubectl -n $(NS) logs -f job/benchmark
+
+results:            ## Query results straight from Postgres
+	kubectl -n $(NS) exec -it postgres-0 -- psql -U $(DB_USER) -d memorybench -c \
+	  "SELECT run_id, variant, count(*) FILTER (WHERE scored) scored, \
+	          round(100.0*count(*) FILTER (WHERE passed)/NULLIF(count(*) FILTER (WHERE scored),0),1) pass_pct, \
+	          sum(input_tokens) in_tok, sum(output_tokens) out_tok, round(sum(cost_usd),4) usd \
+	   FROM bench_event GROUP BY run_id, variant ORDER BY run_id DESC, variant;"
+
+facts:              ## Show what the SMART agent remembers, e.g. make facts MEMUSER=20261129-1830.smart.dev-assistant.r1
+	kubectl -n $(NS) exec -it postgres-0 -- psql -U $(DB_USER) -d memorybench -c \
+	  "SELECT content FROM vector_store WHERE metadata->>'userId' = '$(MEMUSER)';"
+
+port-forward:       ## Chat with the agents manually on localhost:8081/8082/8083
+	kubectl -n $(NS) port-forward svc/agent-none 8081:8080 & \
+	kubectl -n $(NS) port-forward svc/agent-full 8082:8080 & \
+	kubectl -n $(NS) port-forward svc/agent-smart 8083:8080 & \
+	wait
+
+clean:
+	kind delete cluster --name $(CLUSTER)

@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: benchmark-runner
+  main:
+    web-application-type: none
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/memorybench}
+    username: ${DB_USER:memorybench}
+    password: ${DB_PASSWORD:memorybench}
+  ai:
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY}
+
+runner:
+  run-id: ${RUN_ID:local}
+  scenarios: ${SCENARIOS:classpath*:scenarios/*.json}
+  repetitions: ${REPETITIONS:1}
+  agents:
+    none: ${AGENT_NONE_URL:http://localhost:8081}
+    full: ${AGENT_FULL_URL:http://localhost:8082}
+    smart: ${AGENT_SMART_URL:http://localhost:8083}
+  judge:
+    enabled: ${JUDGE_ENABLED:true}
+    model: ${JUDGE_MODEL:claude-haiku-5-5}
+  # USD per million tokens. Verify against https://platform.claude.com/docs/en/about-claude/pricing
+  pricing:
+    claude-sonnet-5-5:
+      input-per-mtok: 2.00
+      output-per-mtok: 10.00
+    claude-haiku-5-5:            # prompts up to 100k tokens
+      input-per-mtok: 0.10
+      output-per-mtok: 0.50
+    claude-opus-5-5:
+      input-per-mtok: 4.00
+      output-per-mtok: 20.00

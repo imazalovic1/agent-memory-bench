@@ -1,0 +1,200 @@
+# Shared settings for all three agents. Only MEMORY_MODE differs per Deployment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-common
+  namespace: memorybench
+data:
+  DB_URL: jdbc:postgresql://postgres:5432/memorybench
+  CHAT_MODEL: claude-sonnet-5-5
+  MEMORY_MODEL: claude-haiku-5-5
+  MEMORY_TOP_K: "5"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-none
+  namespace: memorybench
+  labels: { app: agent, memory-mode: none }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: agent, memory-mode: none }
+  template:
+    metadata:
+      labels: { app: agent, memory-mode: none }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 40
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres 5432; do echo waiting for postgres; sleep 2; done"]
+      containers:
+        - name: agent
+          image: memorybench/agent-service:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: MEMORY_MODE
+              value: none
+          envFrom:
+            - configMapRef: { name: agent-common }
+            - secretRef: { name: memorybench-secrets }
+          # First start downloads the ONNX embedding model, so give it time before liveness kicks in
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits:   { memory: 1536Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-none
+  namespace: memorybench
+spec:
+  selector: { app: agent, memory-mode: none }
+  ports:
+    - port: 8080
+      targetPort: http
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-full
+  namespace: memorybench
+  labels: { app: agent, memory-mode: full }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: agent, memory-mode: full }
+  template:
+    metadata:
+      labels: { app: agent, memory-mode: full }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 40
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres 5432; do echo waiting for postgres; sleep 2; done"]
+      containers:
+        - name: agent
+          image: memorybench/agent-service:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: MEMORY_MODE
+              value: full
+          envFrom:
+            - configMapRef: { name: agent-common }
+            - secretRef: { name: memorybench-secrets }
+          # First start downloads the ONNX embedding model, so give it time before liveness kicks in
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits:   { memory: 1536Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-full
+  namespace: memorybench
+spec:
+  selector: { app: agent, memory-mode: full }
+  ports:
+    - port: 8080
+      targetPort: http
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-smart
+  namespace: memorybench
+  labels: { app: agent, memory-mode: smart }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: agent, memory-mode: smart }
+  template:
+    metadata:
+      labels: { app: agent, memory-mode: smart }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 40
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres 5432; do echo waiting for postgres; sleep 2; done"]
+      containers:
+        - name: agent
+          image: memorybench/agent-service:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: MEMORY_MODE
+              value: smart
+          envFrom:
+            - configMapRef: { name: agent-common }
+            - secretRef: { name: memorybench-secrets }
+          # First start downloads the ONNX embedding model, so give it time before liveness kicks in
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits:   { memory: 1536Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-smart
+  namespace: memorybench
+spec:
+  selector: { app: agent, memory-mode: smart }
+  ports:
+    - port: 8080
+      targetPort: http
+      name: http

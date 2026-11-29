@@ -1,0 +1,170 @@
+package com.memorybench.runner;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.ExitCodeGenerator;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+import java.io.InputStream;
+import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+/**
+ * Runs every scenario against every agent variant. Variants run in parallel (each has its own
+ * Deployment), turns within a scenario run strictly in order.
+ */
+@Component
+class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
+
+    private static final Logger log = LoggerFactory.getLogger(BenchmarkRunner.class);
+
+    private final RunnerProperties props;
+    private final Evaluator evaluator;
+    private final ResultStore store;
+    private final ObjectMapper mapper;
+    private final RestClient.Builder restClientBuilder;
+    private int exitCode = 0;
+
+    BenchmarkRunner(RunnerProperties props, Evaluator evaluator, ResultStore store,
+                    ObjectMapper mapper, RestClient.Builder restClientBuilder) {
+        this.props = props;
+        this.evaluator = evaluator;
+        this.store = store;
+        this.mapper = mapper;
+        this.restClientBuilder = restClientBuilder;
+    }
+
+    @Override
+    public void run(String... args) throws Exception {
+        String runId = props.runId();
+        List<Scenario> scenarios = loadScenarios();
+        log.info("Run {}: {} scenario(s) x {} variant(s) x {} repetition(s)",
+                runId, scenarios.size(), props.agents().size(), props.repetitions());
+
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> futures = new ArrayList<>();
+            props.agents().forEach((variant, url) -> futures.add(pool.submit(() -> {
+                AgentClient client = new AgentClient(restClientBuilder, url);
+                for (Scenario scenario : scenarios) {
+                    for (int rep = 1; rep <= props.repetitions(); rep++) {
+                        runScenario(runId, variant, client, scenario, rep);
+                    }
+                }
+                return null;
+            })));
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception e) {
+                    exitCode = 1;
+                    log.error("Variant failed", e);
+                }
+            }
+        }
+
+        printReport(runId);
+    }
+
+    private void runScenario(String runId, String variant, AgentClient client, Scenario scenario, int rep) {
+        // Unique user per run/variant/scenario/repetition: runs never see each other's memory
+        String userId = "%s.%s.%s.r%d".formatted(runId, variant, scenario.id(), rep);
+        client.forget(userId);
+        log.info("[{}] {} rep {} starting as {}", variant, scenario.id(), rep, userId);
+
+        List<String> earlierUserMessages = new ArrayList<>();   // ground truth for the judge
+
+        for (int s = 0; s < scenario.sessions().size(); s++) {
+            Scenario.Session session = scenario.sessions().get(s);
+            List<String> thisSession = new ArrayList<>();
+
+            for (int t = 0; t < session.turns().size(); t++) {
+                Scenario.Turn turn = session.turns().get(t);
+                AgentClient.ChatResult r = client.chat(userId, session.id(), turn.user());
+
+                Evaluator.Verdict v = null;
+                if (turn.expect() != null) {
+                    List<String> context = new ArrayList<>(earlierUserMessages);
+                    context.addAll(thisSession);
+                    v = evaluator.evaluate(turn.expect(), turn.user(), r.answer(), context);
+                    log.info("[{}] {} {} turn {}: {} {}", variant, scenario.id(), session.id(), t,
+                            v.passed() ? "PASS" : "FAIL", v.failedChecks());
+                }
+
+                store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), t,
+                        "chat", r.model(), r.inputTokens(), r.outputTokens(),
+                        props.cost(r.model(), r.inputTokens(), r.outputTokens()), r.latencyMs(),
+                        v != null, v == null ? null : v.passed(), v == null ? null : v.askedForKnownInfo(),
+                        r.retrievedFacts(), v == null ? null : String.join("; ", v.failedChecks()),
+                        v == null ? null : v.reason(), turn.user(), r.answer()));
+
+                thisSession.add(turn.user());
+            }
+
+            AgentClient.EndSessionResult m = client.endSession(userId, session.id());
+            if (m.inputTokens() + m.outputTokens() > 0) {
+                store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), null,
+                        "memory", m.model(), m.inputTokens(), m.outputTokens(),
+                        props.cost(m.model(), m.inputTokens(), m.outputTokens()), m.latencyMs(),
+                        false, null, null, m.factsStored(), null, null, null, null));
+            }
+            earlierUserMessages.addAll(thisSession);
+        }
+    }
+
+    private List<Scenario> loadScenarios() throws Exception {
+        Resource[] resources = new PathMatchingResourcePatternResolver().getResources(props.scenarios());
+        List<Scenario> scenarios = new ArrayList<>();
+        for (Resource r : resources) {
+            try (InputStream in = r.getInputStream()) {
+                scenarios.add(mapper.readValue(in, Scenario.class));
+            }
+        }
+        scenarios.sort(Comparator.comparing(Scenario::id));
+        if (scenarios.isEmpty()) {
+            throw new IllegalStateException("No scenarios found at " + props.scenarios());
+        }
+        return scenarios;
+    }
+
+    private void printReport(String runId) {
+        StringBuilder sb = new StringBuilder("\n\n=== RESULTS run=").append(runId).append(" ===\n");
+        sb.append(String.format("%-7s %7s %7s %6s %10s %9s %9s %10s %9s%n",
+                "variant", "scored", "pass%", "asked", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
+        for (Map<String, Object> row : store.summary(runId)) {
+            sb.append(String.format("%-7s %7s %7s %6s %10s %9s %9s %10s %9s%n",
+                    row.get("variant"), row.get("scored_turns"), row.get("pass_pct"), row.get("asked_known"),
+                    row.get("chat_in"), row.get("chat_out"), row.get("memory_tokens"),
+                    row.get("cost_usd"), row.get("avg_latency_ms")));
+        }
+
+        sb.append("\nAvg input tokens per request, by session:\n");
+        Map<Object, Map<Object, Object>> pivot = new TreeMap<>();
+        Set<Object> variants = new TreeSet<>();
+        for (Map<String, Object> row : store.inputTokensBySession(runId)) {
+            pivot.computeIfAbsent(row.get("session_idx"), k -> new HashMap<>())
+                    .put(row.get("variant"), row.get("avg_input_tokens"));
+            variants.add(row.get("variant"));
+        }
+        sb.append(String.format("%-8s", "session"));
+        variants.forEach(v -> sb.append(String.format("%10s", v)));
+        sb.append('\n');
+        pivot.forEach((session, byVariant) -> {
+            sb.append(String.format("%-8s", session));
+            variants.forEach(v -> sb.append(String.format("%10s", byVariant.getOrDefault(v, "-"))));
+            sb.append('\n');
+        });
+        log.info(sb.toString());
+    }
+
+    @Override
+    public int getExitCode() {
+        return exitCode;
+    }
+}

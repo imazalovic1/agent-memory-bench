@@ -1,0 +1,37 @@
+# Applied by `make bench`, which replaces RUN_ID_PLACEHOLDER with a timestamp.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: benchmark
+  namespace: memorybench
+spec:
+  backoffLimit: 0                  # a failed benchmark should fail loudly, not silently re-run and double the bill
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: runner
+          image: memorybench/benchmark-runner:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: RUN_ID
+              value: RUN_ID_PLACEHOLDER
+            - name: REPETITIONS
+              value: "1"
+            - name: JUDGE_ENABLED
+              value: "true"
+            - name: AGENT_NONE_URL
+              value: http://agent-none:8080
+            - name: AGENT_FULL_URL
+              value: http://agent-full:8080
+            - name: AGENT_SMART_URL
+              value: http://agent-smart:8080
+            - name: DB_URL
+              valueFrom:
+                configMapKeyRef: { name: agent-common, key: DB_URL }
+          envFrom:
+            - secretRef: { name: memorybench-secrets }
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits:   { memory: 768Mi }

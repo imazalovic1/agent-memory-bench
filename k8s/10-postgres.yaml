@@ -1,0 +1,102 @@
+# Postgres + pgvector: chat memory, long-term facts (vectors) and benchmark results.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: memorybench
+data:
+  # Created once here so three agents starting at the same time don't race on CREATE EXTENSION /
+  # CREATE TABLE. The agents still run the same IF NOT EXISTS statements; here they're no-ops.
+  01-extensions.sql: |
+    CREATE EXTENSION IF NOT EXISTS vector;
+    CREATE EXTENSION IF NOT EXISTS hstore;
+    CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+  02-schema.sql: |
+    CREATE TABLE IF NOT EXISTS SPRING_AI_CHAT_MEMORY (
+        conversation_id VARCHAR(255) NOT NULL,
+        content         TEXT         NOT NULL,
+        type            VARCHAR(10)  NOT NULL CHECK (type IN ('USER', 'ASSISTANT', 'SYSTEM', 'TOOL')),
+        "timestamp"     TIMESTAMP    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_TIMESTAMP_IDX
+        ON SPRING_AI_CHAT_MEMORY (conversation_id, "timestamp");
+
+    CREATE TABLE IF NOT EXISTS vector_store (
+        id        uuid DEFAULT uuid_generate_v4() PRIMARY KEY,
+        content   text,
+        metadata  json,
+        embedding vector(384)
+    );
+    CREATE INDEX IF NOT EXISTS spring_ai_vector_index
+        ON vector_store USING HNSW (embedding vector_cosine_ops);
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: memorybench
+spec:
+  clusterIP: None          # headless: stable DNS for the StatefulSet pod
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      name: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: memorybench
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: pgvector/pgvector:pg17
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: memorybench
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: { name: memorybench-secrets, key: DB_USER }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: memorybench-secrets, key: DB_PASSWORD }
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d memorybench"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits:   { memory: 512Mi }
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

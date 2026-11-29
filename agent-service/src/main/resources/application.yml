@@ -1,0 +1,59 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: agent-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/memorybench}
+    username: ${DB_USER:memorybench}
+    password: ${DB_PASSWORD:memorybench}
+  ai:
+    model:
+      chat: anthropic
+      embedding: transformers
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY}
+      chat:
+        options:
+          model: ${CHAT_MODEL:claude-sonnet-5-5}
+          max-tokens: ${CHAT_MAX_TOKENS:2048}
+    chat:
+      memory:
+        repository:
+          jdbc:
+            initialize-schema: always
+            schema: classpath:chat-memory-schema.sql
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        dimensions: 384          # all-MiniLM-L6-v2
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+
+agent:
+  mode: ${MEMORY_MODE:none}
+  chat-model: ${CHAT_MODEL:claude-sonnet-5-5}
+  memory-model: ${MEMORY_MODEL:claude-haiku-5-5}
+  top-k: ${MEMORY_TOP_K:5}
+  full-history-max-messages: 2000
+  system-prompt: >
+    You are a senior software engineering assistant working with the same user across many sessions.
+    Be concise and practical. When writing code, follow the user's established stack and conventions.
+    If you genuinely lack information you need, ask for it.
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: agent-service

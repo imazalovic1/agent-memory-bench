@@ -1,0 +1,97 @@
+package com.memorybench.runner;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Every agent call and every memory-maintenance call becomes one row in bench_event.
+ * Phase 2: point Grafana's Postgres datasource at this table.
+ */
+@Component
+class ResultStore {
+
+    record Event(String runId, String variant, String scenario, int repetition,
+                 int sessionIdx, String sessionId, Integer turnIdx, String eventType,
+                 String model, int inputTokens, int outputTokens, double costUsd, long latencyMs,
+                 boolean scored, Boolean passed, Boolean askedKnown, Integer retrievedFacts,
+                 String failedChecks, String judgeReason, String question, String answer) {
+    }
+
+    private final JdbcTemplate jdbc;
+
+    ResultStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS bench_event (
+                    id              BIGSERIAL PRIMARY KEY,
+                    run_id          TEXT        NOT NULL,
+                    variant         TEXT        NOT NULL,
+                    scenario        TEXT        NOT NULL,
+                    repetition      INT         NOT NULL,
+                    session_idx     INT         NOT NULL,
+                    session_id      TEXT        NOT NULL,
+                    turn_idx        INT,
+                    event_type      TEXT        NOT NULL,   -- 'chat' | 'memory'
+                    model           TEXT,
+                    input_tokens    INT         NOT NULL,
+                    output_tokens   INT         NOT NULL,
+                    cost_usd        NUMERIC(12,6) NOT NULL,
+                    latency_ms      BIGINT      NOT NULL,
+                    scored          BOOLEAN     NOT NULL,
+                    passed          BOOLEAN,
+                    asked_known     BOOLEAN,
+                    retrieved_facts INT,
+                    failed_checks   TEXT,
+                    judge_reason    TEXT,
+                    question        TEXT,
+                    answer          TEXT,
+                    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS bench_event_run_idx ON bench_event (run_id, variant)");
+    }
+
+    void save(Event e) {
+        jdbc.update("""
+                        INSERT INTO bench_event (run_id, variant, scenario, repetition, session_idx, session_id,
+                            turn_idx, event_type, model, input_tokens, output_tokens, cost_usd, latency_ms,
+                            scored, passed, asked_known, retrieved_facts, failed_checks, judge_reason, question, answer)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                e.runId(), e.variant(), e.scenario(), e.repetition(), e.sessionIdx(), e.sessionId(),
+                e.turnIdx(), e.eventType(), e.model(), e.inputTokens(), e.outputTokens(), e.costUsd(),
+                e.latencyMs(), e.scored(), e.passed(), e.askedKnown(), e.retrievedFacts(),
+                e.failedChecks(), e.judgeReason(), e.question(), e.answer());
+    }
+
+    /** Headline numbers per variant. */
+    List<Map<String, Object>> summary(String runId) {
+        return jdbc.queryForList("""
+                SELECT variant,
+                       count(*) FILTER (WHERE scored)                                        AS scored_turns,
+                       round(100.0 * count(*) FILTER (WHERE scored AND passed)
+                             / NULLIF(count(*) FILTER (WHERE scored), 0), 1)                 AS pass_pct,
+                       count(*) FILTER (WHERE asked_known)                                   AS asked_known,
+                       sum(input_tokens)  FILTER (WHERE event_type = 'chat')                 AS chat_in,
+                       sum(output_tokens) FILTER (WHERE event_type = 'chat')                 AS chat_out,
+                       coalesce(sum(input_tokens + output_tokens)
+                                FILTER (WHERE event_type = 'memory'), 0)                     AS memory_tokens,
+                       round(sum(cost_usd), 4)                                               AS cost_usd,
+                       round(avg(latency_ms) FILTER (WHERE event_type = 'chat'))             AS avg_latency_ms
+                FROM bench_event
+                WHERE run_id = ?
+                GROUP BY variant
+                ORDER BY variant""", runId);
+    }
+
+    /** The key chart: average input tokens per request, by session number. */
+    List<Map<String, Object>> inputTokensBySession(String runId) {
+        return jdbc.queryForList("""
+                SELECT session_idx, variant, round(avg(input_tokens)) AS avg_input_tokens
+                FROM bench_event
+                WHERE run_id = ? AND event_type = 'chat'
+                GROUP BY session_idx, variant
+                ORDER BY session_idx, variant""", runId);
+    }
+}

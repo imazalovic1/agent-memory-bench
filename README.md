@@ -1,0 +1,132 @@
+# agent-memory-bench
+
+**Does memory make an AI agent better, and what does it cost?**
+The same Claude agent runs in three variants. A benchmark drives each one through identical multi-session scenarios and measures tokens, cost, latency and task success.
+
+| Variant | What it remembers between sessions | Expected behaviour |
+|---|---|---|
+| `none` | Nothing. Each session starts from zero (but it does remember the current session). | Cheap per call, fails tasks that depend on earlier sessions, asks again for known information |
+| `full` | Everything. The full history of every session is sent with each request. | Accurate, but input tokens grow with every session |
+| `smart` | Current session plus the top-k relevant **facts**. After each session a cheap model (Haiku) extracts and consolidates durable facts into pgvector. | Accuracy close to `full` with a roughly flat token curve. The memory upkeep cost is counted too. |
+
+Same model, same system prompt, same code. **Only the memory strategy differs**, which is selected by the `MEMORY_MODE` env var on one image.
+
+## What gets measured
+
+Every call is one row in `bench_event` (Postgres):
+
+- **Tokens:** input and output from the Anthropic `usage` block, separately for answering (`chat`) and for memory upkeep (`memory`)
+- **Cost (USD):** from the per-model pricing in `benchmark-runner/application.yml`
+- **Latency:** per request
+- **Success:** case-insensitive regex checks (`allOf` / `anyOf` / `noneOf`) plus an **LLM judge** (Haiku). The judge sees the ground truth from earlier sessions.
+- **"Asked for known info":** the judge flags answers where the agent asked for something the user had already told it
+- **Retrieved facts:** how many long-term facts `smart` injected
+
+The run ends with a table like this one (the numbers are illustrative only):
+
+```
+variant  scored   pass%  asked    chat_in  chat_out   mem_tok   cost_usd    avg_ms
+full         10    90.0      0     61234     9876         0     0.2212      8123
+none         10    30.0      6     14211     8120         0     0.1096      6020
+smart        10    80.0      1     19876     9011      7421     0.1311      6410
+
+Avg input tokens per request, by session:
+session        full      none     smart
+1               410       405       430
+...
+6              9800       390      1020
+```
+
+## Scenarios
+
+`benchmark-runner/src/main/resources/scenarios/*.json`. Each file is one simulated user across several sessions:
+
+- **dev-assistant:** stack and conventions in session 1, noise plus a **changed decision** (Flyway → Liquibase) in session 2, then code tasks and recall questions. This tests whether memory **updates** facts and doesn't just pile them up.
+- **api-integration:** partner API constraints spread over two sessions that later have to be combined in one piece of code.
+
+Turns without `expect` only feed information and are not scored. Adding a scenario means dropping in a new JSON file.
+
+## Architecture on Kubernetes
+
+```
+                 ┌──────────────── namespace: memorybench ────────────────┐
+  Job            │  Deployment agent-none  ─┐                              │
+  benchmark ─────┼─► Deployment agent-full  ─┼──► StatefulSet postgres     │
+  (runner)       │  Deployment agent-smart ─┘    (pgvector, PVC)          │
+                 │  ConfigMap agent-common · Secret memorybench-secrets   │
+                 └────────────────────────────────────────────────────────┘
+```
+
+| K8s object | Role |
+|---|---|
+| 3× Deployment + Service | the three agent variants (one image, different `MEMORY_MODE`) |
+| ConfigMap `agent-common` | models, top-k, DB URL |
+| Secret | `ANTHROPIC_API_KEY`, DB credentials |
+| StatefulSet + PVC | Postgres: chat history, vectors, results |
+| initContainer | waits for Postgres instead of CrashLoopBackOff |
+| startup / liveness / readiness probes | Spring Actuator; the startup probe covers the first ONNX model download |
+| Job | the benchmark; `backoffLimit: 0` so a failure doesn't silently pay for a second run |
+
+## Quick start (kind)
+
+Requirements: Docker, kind, kubectl, and an Anthropic API key.
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+make cluster          # 3-node kind cluster
+make build load       # build images and load them into kind
+make secret deploy    # Secret, Postgres, 3 agents
+make bench            # start the benchmark Job
+make logs             # follow it; the results table prints at the end
+make results          # all runs, straight from Postgres
+```
+
+Chat with an agent by hand:
+
+```bash
+make port-forward     # none:8081  full:8082  smart:8083
+curl -s localhost:8083/api/chat -H 'Content-Type: application/json' \
+  -d '{"userId":"me","sessionId":"s1","message":"I am Ivan, we use Java 21."}'
+curl -s localhost:8083/api/sessions/end -H 'Content-Type: application/json' \
+  -d '{"userId":"me","sessionId":"s1"}'
+curl -s localhost:8083/api/users/me/facts
+```
+
+## Local run without Kubernetes
+
+```bash
+docker run -d --name pg -p 5432:5432 -e POSTGRES_DB=memorybench \
+  -e POSTGRES_USER=memorybench -e POSTGRES_PASSWORD=memorybench pgvector/pgvector:pg17
+
+mvn -pl agent-service -am package -DskipTests
+# start them one by one so schema initialisation doesn't race
+for m in smart:8083 full:8082 none:8081; do
+  MEMORY_MODE=${m%%:*} SERVER_PORT=${m##*:} java -jar agent-service/target/agent-service-*.jar &
+  sleep 25
+done
+
+mvn -pl benchmark-runner -am spring-boot:run
+```
+
+## Cost of one run
+
+2 scenarios × 3 variants × 1 repetition is roughly 40 Sonnet calls plus around 30 cheap Haiku calls (judge and memory extraction). That should come to well under a dollar, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.
+
+## Honest caveats
+
+- **The judge is an LLM too.** That's why regex checks come first and the judge only adds to them. Spot-check `failed_checks` and `judge_reason` in `bench_event`.
+- **`full` is not "wrong".** With few sessions it's the most accurate option. The point is the growth curve: with 50 sessions it gets expensive and eventually hits the context window.
+- **Prompt caching** would cut the input cost of `full` a lot. That's a planned 4th variant (`full-cached`), so the comparison stays fair.
+- The memory upkeep cost of `smart` is **counted** (`event_type = 'memory'`). Without it the comparison would be dishonest.
+
+## Roadmap
+
+- **Phase 2:** Helm chart, Prometheus scraping `/actuator/prometheus` (`agent_tokens_total{mode,purpose,direction}`), Grafana with a Postgres datasource on `bench_event`, HPA on the agents plus a parallel load test
+- **Phase 3:** k3s on a VPS, GitHub Actions → registry → ArgoCD, public dashboard
+- **Experiments:** `full-cached` variant, different `top-k` values, Haiku vs Sonnet as the agent, 20+ sessions
+
+## Stack
+
+Java 21 · Spring Boot 3.5 · Spring AI 1.1 (Anthropic, JDBC chat memory, PGVector, local ONNX embeddings) · PostgreSQL 17 + pgvector · Kubernetes (kind)
+
+Upgrading to Spring AI 2.0 / Boot 4 is a separate step: the Anthropic module moves to the official SDK, and Jackson 3 changes packages.
