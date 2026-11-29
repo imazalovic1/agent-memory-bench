@@ -36,7 +36,13 @@ class Evaluator {
             {"pass": true|false, "askedForKnownInfo": true|false, "reason": "<one sentence>"}
             """;
 
-    record Verdict(boolean passed, Boolean askedForKnownInfo, String reason, List<String> failedChecks) {
+    /**
+     * @param passed     null when the regex checks passed but the judge could not give a verdict
+     *                   (the turn is then left out of pass% instead of counting as a failure)
+     * @param judgeError the judge failed twice (call error or unparseable response)
+     */
+    record Verdict(Boolean passed, Boolean askedForKnownInfo, String reason, List<String> failedChecks,
+                   boolean judgeError) {
     }
 
     private final ChatClient judge;
@@ -67,20 +73,42 @@ class Evaluator {
         boolean deterministicPass = failed.isEmpty();
 
         if (!props.judge().enabled() || expect.judge() == null || expect.judge().isBlank()) {
-            return new Verdict(deterministicPass, null, failed.isEmpty() ? "regex checks passed" : "regex checks failed", failed);
+            return new Verdict(deterministicPass, null, failed.isEmpty() ? "regex checks passed" : "regex checks failed",
+                    failed, false);
         }
 
         JudgeResult jr = askJudge(expect.judge(), question, text, earlierUserMessages);
-        boolean passed = deterministicPass && jr.pass();
+        if (jr == null) {
+            // A judge outage must not look like the agent failing: regex failures still fail, otherwise unknown
+            failed.add("judge-error");
+            return new Verdict(deterministicPass ? null : false, null, "judge error", failed, true);
+        }
         if (!jr.pass()) {
             failed.add("judge");
         }
-        return new Verdict(passed, jr.askedForKnownInfo(), jr.reason(), failed);
+        return new Verdict(deterministicPass && jr.pass(), jr.askedForKnownInfo(), jr.reason(), failed, false);
     }
 
-    private record JudgeResult(boolean pass, Boolean askedForKnownInfo, String reason) {
+    record JudgeResult(boolean pass, Boolean askedForKnownInfo, String reason) {
     }
 
+    /** Parses the judge's JSON, tolerating prose or code fences around it. Throws if there is no usable JSON. */
+    static JudgeResult parseJudge(ObjectMapper mapper, String raw) throws Exception {
+        int start = raw == null ? -1 : raw.indexOf('{');
+        int end = raw == null ? -1 : raw.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            throw new IllegalArgumentException("no JSON object in judge response");
+        }
+        JsonNode node = mapper.readTree(raw.substring(start, end + 1));
+        if (!node.has("pass")) {
+            throw new IllegalArgumentException("judge response has no 'pass' field");
+        }
+        return new JudgeResult(node.path("pass").asBoolean(false),
+                node.has("askedForKnownInfo") ? node.path("askedForKnownInfo").asBoolean() : null,
+                node.path("reason").asText(""));
+    }
+
+    /** Returns null if the judge fails twice. */
     private JudgeResult askJudge(String expectation, String question, String answer, List<String> earlier) {
         String content = """
                 EARLIER USER MESSAGES (ground truth, oldest first):
@@ -96,22 +124,20 @@ class Evaluator {
                 %s
                 """.formatted(earlier.isEmpty() ? "(none)" : "- " + String.join("\n- ", earlier),
                 question, expectation, answer);
-        try {
-            String raw = judge.prompt()
-                    .system(JUDGE_PROMPT)
-                    .user(content)
-                    .options(AnthropicChatOptions.builder().model(props.judge().model()).maxTokens(512).build())
-                    .call()
-                    .content();
-            String json = raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
-            JsonNode node = mapper.readTree(json);
-            return new JudgeResult(node.path("pass").asBoolean(false),
-                    node.has("askedForKnownInfo") ? node.path("askedForKnownInfo").asBoolean() : null,
-                    node.path("reason").asText(""));
-        } catch (Exception e) {
-            log.warn("Judge failed, counting as not passed: {}", e.getMessage());
-            return new JudgeResult(false, null, "judge error: " + e.getMessage());
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                String raw = judge.prompt()
+                        .system(JUDGE_PROMPT)
+                        .user(content)
+                        .options(AnthropicChatOptions.builder().model(props.judge().model()).maxTokens(512).build())
+                        .call()
+                        .content();
+                return parseJudge(mapper, raw);
+            } catch (Exception e) {
+                log.warn("Judge attempt {} failed: {}", attempt, e.getMessage());
+            }
         }
+        return null;
     }
 
     private static boolean matches(String regex, String text) {

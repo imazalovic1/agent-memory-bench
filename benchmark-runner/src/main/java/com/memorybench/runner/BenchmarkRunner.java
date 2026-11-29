@@ -93,15 +93,17 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                     List<String> context = new ArrayList<>(earlierUserMessages);
                     context.addAll(thisSession);
                     v = evaluator.evaluate(turn.expect(), turn.user(), r.answer(), context);
+                    String outcome = v.passed() == null ? "JUDGE_ERROR" : v.passed() ? "PASS" : "FAIL";
                     log.info("[{}] {} {} turn {}: {} {}", variant, scenario.id(), session.id(), t,
-                            v.passed() ? "PASS" : "FAIL", v.failedChecks());
+                            outcome, v.failedChecks());
                 }
 
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), t,
                         "chat", r.model(), r.inputTokens(), r.outputTokens(),
                         props.cost(r.model(), r.inputTokens(), r.outputTokens()), r.latencyMs(),
                         v != null, v == null ? null : v.passed(), v == null ? null : v.askedForKnownInfo(),
-                        r.retrievedFacts(), v == null ? null : String.join("; ", v.failedChecks()),
+                        v == null ? null : v.judgeError(), r.retrievedFacts(), null,
+                        v == null ? null : String.join("; ", v.failedChecks()),
                         v == null ? null : v.reason(), turn.user(), r.answer()));
 
                 thisSession.add(turn.user());
@@ -112,7 +114,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), null,
                         "memory", m.model(), m.inputTokens(), m.outputTokens(),
                         props.cost(m.model(), m.inputTokens(), m.outputTokens()), m.latencyMs(),
-                        false, null, null, m.factsStored(), null, null, null, null));
+                        false, null, null, null, null, m.factsStored(), null, null, null, null));
             }
             earlierUserMessages.addAll(thisSession);
         }
@@ -135,11 +137,12 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
     private void printReport(String runId) {
         StringBuilder sb = new StringBuilder("\n\n=== RESULTS run=").append(runId).append(" ===\n");
-        sb.append(String.format("%-7s %7s %7s %6s %10s %9s %9s %10s %9s%n",
-                "variant", "scored", "pass%", "asked", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
+        sb.append(String.format("%-7s %7s %7s %6s %6s %10s %9s %9s %10s %9s%n",
+                "variant", "scored", "pass%", "errors", "asked", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
         for (Map<String, Object> row : store.summary(runId)) {
-            sb.append(String.format("%-7s %7s %7s %6s %10s %9s %9s %10s %9s%n",
-                    row.get("variant"), row.get("scored_turns"), row.get("pass_pct"), row.get("asked_known"),
+            sb.append(String.format("%-7s %7s %7s %6s %6s %10s %9s %9s %10s %9s%n",
+                    row.get("variant"), row.get("scored_turns"), row.get("pass_pct"), row.get("judge_errors"),
+                    row.get("asked_known"),
                     row.get("chat_in"), row.get("chat_out"), row.get("memory_tokens"),
                     row.get("cost_usd"), row.get("avg_latency_ms")));
         }

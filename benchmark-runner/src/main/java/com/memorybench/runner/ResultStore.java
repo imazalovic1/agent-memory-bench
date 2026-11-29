@@ -16,7 +16,8 @@ class ResultStore {
     record Event(String runId, String variant, String scenario, int repetition,
                  int sessionIdx, String sessionId, Integer turnIdx, String eventType,
                  String model, int inputTokens, int outputTokens, double costUsd, long latencyMs,
-                 boolean scored, Boolean passed, Boolean askedKnown, Integer retrievedFacts,
+                 boolean scored, Boolean passed, Boolean askedKnown, Boolean judgeError,
+                 Integer retrievedFacts, Integer factsStored,
                  String failedChecks, String judgeReason, String question, String answer) {
     }
 
@@ -41,15 +42,20 @@ class ResultStore {
                     cost_usd        NUMERIC(12,6) NOT NULL,
                     latency_ms      BIGINT      NOT NULL,
                     scored          BOOLEAN     NOT NULL,
-                    passed          BOOLEAN,
+                    passed          BOOLEAN,                -- NULL when scored but the judge errored
                     asked_known     BOOLEAN,
-                    retrieved_facts INT,
+                    judge_error     BOOLEAN,
+                    retrieved_facts INT,                    -- chat rows: facts injected (smart)
+                    facts_stored    INT,                    -- memory rows: facts kept after consolidation
                     failed_checks   TEXT,
                     judge_reason    TEXT,
                     question        TEXT,
                     answer          TEXT,
                     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
                 )""");
+        // Tables created before these columns existed
+        jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS judge_error BOOLEAN");
+        jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS facts_stored INT");
         jdbc.execute("CREATE INDEX IF NOT EXISTS bench_event_run_idx ON bench_event (run_id, variant)");
     }
 
@@ -57,12 +63,13 @@ class ResultStore {
         jdbc.update("""
                         INSERT INTO bench_event (run_id, variant, scenario, repetition, session_idx, session_id,
                             turn_idx, event_type, model, input_tokens, output_tokens, cost_usd, latency_ms,
-                            scored, passed, asked_known, retrieved_facts, failed_checks, judge_reason, question, answer)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            scored, passed, asked_known, judge_error, retrieved_facts, facts_stored,
+                            failed_checks, judge_reason, question, answer)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 e.runId(), e.variant(), e.scenario(), e.repetition(), e.sessionIdx(), e.sessionId(),
                 e.turnIdx(), e.eventType(), e.model(), e.inputTokens(), e.outputTokens(), e.costUsd(),
-                e.latencyMs(), e.scored(), e.passed(), e.askedKnown(), e.retrievedFacts(),
-                e.failedChecks(), e.judgeReason(), e.question(), e.answer());
+                e.latencyMs(), e.scored(), e.passed(), e.askedKnown(), e.judgeError(), e.retrievedFacts(),
+                e.factsStored(), e.failedChecks(), e.judgeReason(), e.question(), e.answer());
     }
 
     /** Headline numbers per variant. */
@@ -71,7 +78,9 @@ class ResultStore {
                 SELECT variant,
                        count(*) FILTER (WHERE scored)                                        AS scored_turns,
                        round(100.0 * count(*) FILTER (WHERE scored AND passed)
-                             / NULLIF(count(*) FILTER (WHERE scored), 0), 1)                 AS pass_pct,
+                             / NULLIF(count(*) FILTER (WHERE scored AND passed IS NOT NULL), 0), 1)
+                                                                                             AS pass_pct,
+                       count(*) FILTER (WHERE judge_error)                                   AS judge_errors,
                        count(*) FILTER (WHERE asked_known)                                   AS asked_known,
                        sum(input_tokens)  FILTER (WHERE event_type = 'chat')                 AS chat_in,
                        sum(output_tokens) FILTER (WHERE event_type = 'chat')                 AS chat_out,

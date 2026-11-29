@@ -46,7 +46,8 @@ logs:               ## Follow the benchmark (results table is printed at the end
 results:            ## Query results straight from Postgres
 	kubectl -n $(NS) exec -it postgres-0 -- psql -U $(DB_USER) -d memorybench -c \
 	  "SELECT run_id, variant, count(*) FILTER (WHERE scored) scored, \
-	          round(100.0*count(*) FILTER (WHERE passed)/NULLIF(count(*) FILTER (WHERE scored),0),1) pass_pct, \
+	          round(100.0*count(*) FILTER (WHERE passed)/NULLIF(count(*) FILTER (WHERE scored AND passed IS NOT NULL),0),1) pass_pct, \
+	          count(*) FILTER (WHERE judge_error) judge_errors, \
 	          sum(input_tokens) in_tok, sum(output_tokens) out_tok, round(sum(cost_usd),4) usd \
 	   FROM bench_event GROUP BY run_id, variant ORDER BY run_id DESC, variant;"
 
