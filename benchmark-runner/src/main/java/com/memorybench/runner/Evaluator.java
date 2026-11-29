@@ -6,11 +6,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Scores one answer: deterministic regex checks first (cheap, reproducible),
@@ -126,18 +130,35 @@ class Evaluator {
                 question, expectation, answer);
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
-                String raw = judge.prompt()
+                ChatResponse response = judge.prompt()
                         .system(JUDGE_PROMPT)
                         .user(content)
-                        .options(AnthropicChatOptions.builder().model(props.judge().model()).maxTokens(512).build())
+                        // room for adaptive thinking (on by default on Haiku 5.5) plus the JSON verdict
+                        .options(AnthropicChatOptions.builder().model(props.judge().model()).maxTokens(2048).build())
                         .call()
-                        .content();
-                return parseJudge(mapper, raw);
+                        .chatResponse();
+                return parseJudge(mapper, text(response));
             } catch (Exception e) {
                 log.warn("Judge attempt {} failed: {}", attempt, e.getMessage());
             }
         }
         return null;
+    }
+
+    /**
+     * Joins the text of every generation. With thinking on, Spring AI's first generation is usually the
+     * thinking block, whose text is empty, so {@code .content()} would return "".
+     */
+    static String text(ChatResponse response) {
+        if (response == null || response.getResults() == null) {
+            return "";
+        }
+        return response.getResults().stream()
+                .map(Generation::getOutput)
+                .filter(Objects::nonNull)
+                .map(m -> m.getText())
+                .filter(t -> t != null && !t.isBlank())
+                .collect(Collectors.joining("\n"));
     }
 
     private static boolean matches(String regex, String text) {

@@ -3,6 +3,9 @@ package com.memorybench.runner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 
 import java.util.List;
 import java.util.Map;
@@ -121,11 +124,24 @@ class EvaluatorTest {
         assertThat(v.judgeError()).isTrue();
     }
 
+    /** Shaped like a real Claude 5.5 response in Spring AI: an empty thinking generation, then the text. */
+    private static ChatResponse thinkingThenText(String text) {
+        return new ChatResponse(List.of(
+                new Generation(new AssistantMessage("")),
+                new Generation(new AssistantMessage(text))));
+    }
+
+    @Test
+    void textSkipsEmptyThinkingGenerations() {
+        assertThat(Evaluator.text(thinkingThenText("{\"pass\": true}"))).isEqualTo("{\"pass\": true}");
+        assertThat(Evaluator.text(null)).isEmpty();
+    }
+
     @Test
     void judgeVerdictIsCombinedWithRegex() {
         ChatClient client = mock(ChatClient.class, RETURNS_DEEP_STUBS);
-        when(client.prompt().system(anyString()).user(anyString()).options(any()).call().content())
-                .thenReturn("{\"pass\": false, \"askedForKnownInfo\": true, \"reason\": \"asked again\"}");
+        when(client.prompt().system(anyString()).user(anyString()).options(any()).call().chatResponse())
+                .thenReturn(thinkingThenText("{\"pass\": false, \"askedForKnownInfo\": true, \"reason\": \"asked again\"}"));
 
         var v = evaluator(true, client).evaluate(expect(List.of("ok"), null, null), "q", "ok", List.of("earlier"));
 

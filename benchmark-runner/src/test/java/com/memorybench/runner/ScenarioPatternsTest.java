@@ -290,6 +290,6 @@ class ScenarioPatternsTest {
                     .filter(t -> t.expect() != null).count());
         }
         // one turn is ~5.6 points of pass% per repetition; update when adding turns
-        assertThat(counts).containsExactlyEntriesOf(Map.of("api-integration", 8L, "dev-assistant", 10L));
+        assertThat(counts).isEqualTo(Map.of("api-integration", 8L, "dev-assistant", 10L));
     }
 }

@@ -98,12 +98,16 @@ class LongTermMemory {
         ChatResponse response = extractionClient.prompt()
                 .system(EXTRACTION_PROMPT)
                 .user(userContent)
-                .options(AnthropicChatOptions.builder().model(props.memoryModel()).maxTokens(2048).build())
+                // room for adaptive thinking (on by default on Haiku 5.5) plus the JSON
+                .options(AnthropicChatOptions.builder().model(props.memoryModel()).maxTokens(4096).build())
                 .call()
                 .chatResponse();
         long latencyMs = (System.nanoTime() - t0) / 1_000_000;
+        if (ResponseText.truncated(response)) {
+            log.warn("Fact extraction for {} hit max-tokens; the JSON may be cut off", userId);
+        }
 
-        List<String> facts = parseFacts(mapper, response.getResult().getOutput().getText(), existing);
+        List<String> facts = parseFacts(mapper, ResponseText.of(response), existing);
 
         // Replace atomically: if embedding or insert fails, the delete rolls back and old facts survive.
         // PgVectorStore writes through the same DataSource, so it joins this transaction.

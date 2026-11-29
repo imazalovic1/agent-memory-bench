@@ -20,7 +20,8 @@ spring:
       chat:
         options:
           model: ${CHAT_MODEL:claude-sonnet-5-5}
-          max-tokens: ${CHAT_MAX_TOKENS:2048}
+          # Includes adaptive thinking (on by default on Claude 5.5 models), not just the visible answer
+          max-tokens: ${CHAT_MAX_TOKENS:8192}
           # Spring AI always sends a temperature (default 0.8). Sonnet 5.5 / Haiku 5.5 reject non-default
           # sampling values with a 400, so send the API default. Property binding can't unset it.
           temperature: 1.0

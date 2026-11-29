@@ -3,6 +3,8 @@ package com.memorybench.agent;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -15,6 +17,8 @@ import java.util.List;
 
 @Service
 class AgentService {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentService.class);
 
     private final ChatClient chatClient;
     private final ChatMemory chatMemory;
@@ -77,9 +81,12 @@ class AgentService {
         inputTokens.increment(usage.input());
         outputTokens.increment(usage.output());
         latency.record(Duration.ofMillis(latencyMs));
+        if (ResponseText.truncated(response)) {
+            log.warn("Answer for {} hit max-tokens ({} output tokens) and is cut off", conversationId, usage.output());
+        }
 
         return new Dtos.ChatResult(
-                response.getResult().getOutput().getText(),
+                ResponseText.of(response),
                 props.mode(),
                 props.chatModel(),
                 usage.input(),
