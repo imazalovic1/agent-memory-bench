@@ -163,3 +163,8 @@ export SPRING_PROFILES_ACTIVE=mock RUN_ID=mock-1
 Java 21 · Spring Boot 3.5 · Spring AI 1.1 (Anthropic, JDBC chat memory, PGVector, local ONNX embeddings) · PostgreSQL 17 + pgvector · Kubernetes (kind)
 
 Upgrading to Spring AI 2.0 / Boot 4 is a separate step: the Anthropic module moves to the official SDK, and Jackson 3 changes packages.
+
+Two Claude 5.5 quirks with Spring AI 1.1.8, both handled in the code. Revisit them when upgrading:
+
+- **`temperature: 1.0` is pinned** in both `application.yml` files. Spring AI always sends a temperature (default 0.8), and Sonnet 5.5 / Haiku 5.5 reject non-default sampling values with HTTP 400. API version `2026-10-21` rejects any temperature on every model, so remove the setting once the client stops sending it.
+- **Thinking is on by default** on these models, and Spring AI returns the empty thinking block as its own generation. Read answer text with `ResponseText.of(...)` (agent) / `Evaluator.text(...)` (runner), never `getResult()` or `.content()`. `max-tokens` includes thinking, hence 8192 for answers.
