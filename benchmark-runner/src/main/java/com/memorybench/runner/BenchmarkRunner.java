@@ -137,15 +137,18 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
     private void printReport(String runId) {
         StringBuilder sb = new StringBuilder("\n\n=== RESULTS run=").append(runId).append(" ===\n");
-        sb.append(String.format("%-7s %7s %7s %6s %6s %10s %9s %9s %10s %9s%n",
-                "variant", "scored", "pass%", "errors", "asked", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
+        String format = "%-7s %4s %7s %7s %6s %6s %5s %6s %6s %10s %9s %9s %10s %9s%n";
+        sb.append(String.format(format, "variant", "reps", "scored", "pass%", "min%", "max%", "sd",
+                "errors", "asked", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
         for (Map<String, Object> row : store.summary(runId)) {
-            sb.append(String.format("%-7s %7s %7s %6s %6s %10s %9s %9s %10s %9s%n",
-                    row.get("variant"), row.get("scored_turns"), row.get("pass_pct"), row.get("judge_errors"),
-                    row.get("asked_known"),
+            sb.append(String.format(format,
+                    row.get("variant"), cell(row, "reps"), row.get("scored_turns"), cell(row, "pass_pct"),
+                    cell(row, "min_pct"), cell(row, "max_pct"), cell(row, "sd_pct"),
+                    row.get("judge_errors"), row.get("asked_known"),
                     row.get("chat_in"), row.get("chat_out"), row.get("memory_tokens"),
                     row.get("cost_usd"), row.get("avg_latency_ms")));
         }
+        sb.append("min/max/sd: pass% across repetitions. A gap between variants within that range is likely noise.\n");
 
         sb.append("\nAvg input tokens per request, by session:\n");
         Map<Object, Map<Object, Object>> pivot = new TreeMap<>();
@@ -164,6 +167,12 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
             sb.append('\n');
         });
         log.info(sb.toString());
+    }
+
+    /** "-" instead of "null" for values that don't exist yet, e.g. sd with a single repetition. */
+    private static Object cell(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        return value == null ? "-" : value;
     }
 
     @Override

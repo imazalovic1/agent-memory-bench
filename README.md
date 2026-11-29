@@ -20,16 +20,17 @@ Every call is one row in `bench_event` (Postgres):
 - **Latency:** per request
 - **Success:** case-insensitive regex checks (`allOf` / `anyOf` / `noneOf`) plus an **LLM judge** (Haiku). The judge sees the ground truth from earlier sessions.
 - **"Asked for known info":** the judge flags answers where the agent asked for something the user had already told it
+- **Spread:** pass% is also computed per repetition. `min%` / `max%` / `sd` show how much it moves between runs (`sd` is `-` with one repetition). With 8 scored turns per repetition, one turn is 12.5 points, so a difference between variants smaller than the spread is probably noise.
 - **Judge errors:** the judge is retried once. If it still fails, a turn whose regex checks passed gets `passed = NULL` and `judge_error = true`. It is left out of `pass%` instead of counting as a failure, and is shown in the `errors` column. A turn that already failed its regex checks still fails.
 - **Retrieved facts:** how many long-term facts `smart` injected (`retrieved_facts`, chat rows). Memory rows record how many facts were kept after consolidation in `facts_stored`.
 
 The run ends with a table like this one (the numbers are illustrative only):
 
 ```
-variant  scored   pass% errors  asked    chat_in  chat_out   mem_tok   cost_usd    avg_ms
-full         10    90.0      0      0     61234     9876         0     0.2212      8123
-none         10    30.0      0      6     14211     8120         0     0.1096      6020
-smart        10    80.0      0      1     19876     9011      7421     0.1311      6410
+variant reps  scored   pass%   min%   max%    sd errors  asked    chat_in  chat_out   mem_tok   cost_usd    avg_ms
+full       3      24    87.5   75.0  100.0  12.5      0      0    183702     29628         0     0.6636      8123
+none       3      24    29.2   25.0   37.5   7.2      0     18     42633     24360         0     0.3288      6020
+smart      3      24    79.2   62.5   87.5  14.4      0      3     59628     27033     22263     0.3933      6410
 
 Avg input tokens per request, by session:
 session        full      none     smart

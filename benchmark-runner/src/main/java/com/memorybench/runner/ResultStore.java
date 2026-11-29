@@ -72,10 +72,30 @@ class ResultStore {
                 e.factsStored(), e.failedChecks(), e.judgeReason(), e.question(), e.answer());
     }
 
-    /** Headline numbers per variant. */
+    /**
+     * Headline numbers per variant. The spread columns (reps, min/max/sd of pass%) come from pass% computed
+     * per repetition: with few scored turns, a gap between variants smaller than the spread is likely noise.
+     */
     List<Map<String, Object>> summary(String runId) {
         return jdbc.queryForList("""
-                SELECT variant,
+                WITH per_rep AS (
+                    SELECT variant, repetition,
+                           100.0 * count(*) FILTER (WHERE scored AND passed)
+                                 / NULLIF(count(*) FILTER (WHERE scored AND passed IS NOT NULL), 0) AS pct
+                    FROM bench_event
+                    WHERE run_id = ?
+                    GROUP BY variant, repetition
+                ), spread AS (
+                    SELECT variant,
+                           count(pct)                      AS reps,
+                           round(min(pct), 1)              AS min_pct,
+                           round(max(pct), 1)              AS max_pct,
+                           round(stddev_samp(pct), 1)      AS sd_pct   -- NULL with a single repetition
+                    FROM per_rep
+                    GROUP BY variant
+                )
+                SELECT e.variant,
+                       s.reps, s.min_pct, s.max_pct, s.sd_pct,
                        count(*) FILTER (WHERE scored)                                        AS scored_turns,
                        round(100.0 * count(*) FILTER (WHERE scored AND passed)
                              / NULLIF(count(*) FILTER (WHERE scored AND passed IS NOT NULL), 0), 1)
@@ -88,10 +108,11 @@ class ResultStore {
                                 FILTER (WHERE event_type = 'memory'), 0)                     AS memory_tokens,
                        round(sum(cost_usd), 4)                                               AS cost_usd,
                        round(avg(latency_ms) FILTER (WHERE event_type = 'chat'))             AS avg_latency_ms
-                FROM bench_event
-                WHERE run_id = ?
-                GROUP BY variant
-                ORDER BY variant""", runId);
+                FROM bench_event e
+                LEFT JOIN spread s ON s.variant = e.variant
+                WHERE e.run_id = ?
+                GROUP BY e.variant, s.reps, s.min_pct, s.max_pct, s.sd_pct
+                ORDER BY e.variant""", runId, runId);
     }
 
     /** The key chart: average input tokens per request, by session number. */
