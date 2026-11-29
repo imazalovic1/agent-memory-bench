@@ -10,6 +10,10 @@ spring:
   ai:
     anthropic:
       api-key: ${ANTHROPIC_API_KEY}
+      chat:
+        options:
+          # Spring AI's default temperature (0.8) is rejected by Haiku 5.5; send the API default instead
+          temperature: 1.0
 
 runner:
   run-id: ${RUN_ID:local}
