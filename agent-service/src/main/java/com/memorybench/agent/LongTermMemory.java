@@ -14,6 +14,7 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,17 +52,20 @@ class LongTermMemory {
     private final ChatClient extractionClient;
     private final ObjectMapper mapper;
     private final AgentProperties props;
+    private final TransactionTemplate tx;
 
     LongTermMemory(VectorStore vectorStore,
                    JdbcTemplate jdbc,
                    @Qualifier("extractionChatClient") ChatClient extractionClient,
                    ObjectMapper mapper,
-                   AgentProperties props) {
+                   AgentProperties props,
+                   TransactionTemplate tx) {
         this.vectorStore = vectorStore;
         this.jdbc = jdbc;
         this.extractionClient = extractionClient;
         this.mapper = mapper;
         this.props = props;
+        this.tx = tx;
     }
 
     List<String> retrieve(String userId, String query) {
@@ -99,15 +103,19 @@ class LongTermMemory {
                 .chatResponse();
         long latencyMs = (System.nanoTime() - t0) / 1_000_000;
 
-        List<String> facts = parseFacts(response.getResult().getOutput().getText(), existing);
+        List<String> facts = parseFacts(mapper, response.getResult().getOutput().getText(), existing);
 
-        jdbc.update("DELETE FROM vector_store WHERE metadata->>'userId' = ?", userId);
-        if (!facts.isEmpty()) {
-            List<Document> docs = facts.stream()
-                    .map(f -> new Document(f, Map.of("userId", userId)))
-                    .toList();
-            vectorStore.add(docs);
-        }
+        // Replace atomically: if embedding or insert fails, the delete rolls back and old facts survive.
+        // PgVectorStore writes through the same DataSource, so it joins this transaction.
+        tx.executeWithoutResult(status -> {
+            jdbc.update("DELETE FROM vector_store WHERE metadata->>'userId' = ?", userId);
+            if (!facts.isEmpty()) {
+                List<Document> docs = facts.stream()
+                        .map(f -> new Document(f, Map.of("userId", userId)))
+                        .toList();
+                vectorStore.add(docs);
+            }
+        });
 
         TokenUsage usage = TokenUsage.of(response);
         log.info("Consolidated memory for {}: {} facts ({} in / {} out tokens)",
@@ -120,7 +128,7 @@ class LongTermMemory {
         jdbc.update("DELETE FROM vector_store WHERE metadata->>'userId' = ?", userId);
     }
 
-    private List<String> parseFacts(String raw, List<String> fallback) {
+    static List<String> parseFacts(ObjectMapper mapper, String raw, List<String> fallback) {
         try {
             String json = raw.strip();
             int start = json.indexOf('{');
@@ -136,6 +144,11 @@ class LongTermMemory {
                     facts.add(f);
                 }
             });
+            if (facts.isEmpty() && !fallback.isEmpty()) {
+                // An empty list almost always means a bad response, not "forget everything"
+                log.warn("Extraction returned no facts, keeping previous memory ({} facts)", fallback.size());
+                return fallback;
+            }
             return facts;
         } catch (Exception e) {
             // Never wipe memory because of one malformed model response
