@@ -20,15 +20,16 @@ Every call is one row in `bench_event` (Postgres):
 - **Latency:** per request
 - **Success:** case-insensitive regex checks (`allOf` / `anyOf` / `noneOf`) plus an **LLM judge** (Haiku). The judge sees the ground truth from earlier sessions.
 - **"Asked for known info":** the judge flags answers where the agent asked for something the user had already told it
-- **Retrieved facts:** how many long-term facts `smart` injected
+- **Judge errors:** the judge is retried once. If it still fails, a turn whose regex checks passed gets `passed = NULL` and `judge_error = true`. It is left out of `pass%` instead of counting as a failure, and is shown in the `errors` column. A turn that already failed its regex checks still fails.
+- **Retrieved facts:** how many long-term facts `smart` injected (`retrieved_facts`, chat rows). Memory rows record how many facts were kept after consolidation in `facts_stored`.
 
 The run ends with a table like this one (the numbers are illustrative only):
 
 ```
-variant  scored   pass%  asked    chat_in  chat_out   mem_tok   cost_usd    avg_ms
-full         10    90.0      0     61234     9876         0     0.2212      8123
-none         10    30.0      6     14211     8120         0     0.1096      6020
-smart        10    80.0      1     19876     9011      7421     0.1311      6410
+variant  scored   pass% errors  asked    chat_in  chat_out   mem_tok   cost_usd    avg_ms
+full         10    90.0      0      0     61234     9876         0     0.2212      8123
+none         10    30.0      0      6     14211     8120         0     0.1096      6020
+smart        10    80.0      0      1     19876     9011      7421     0.1311      6410
 
 Avg input tokens per request, by session:
 session        full      none     smart
@@ -45,6 +46,16 @@ session        full      none     smart
 - **api-integration:** partner API constraints spread over two sessions that later have to be combined in one piece of code.
 
 Turns without `expect` only feed information and are not scored. Adding a scenario means dropping in a new JSON file.
+
+Regexes run case-insensitive with DOTALL, so `.*` can span the whole answer. Keep checks on one line with `[^\n]{0,N}`. `ScenarioPatternsTest` compiles every pattern and pins golden good/bad answers, so add cases there when you add checks.
+
+## Tests
+
+```bash
+mvn test
+```
+
+Unit tests only, no API key or database needed. They cover the evaluator (regex, judge parsing, judge errors), scenario patterns, pricing, and fact parsing. The project targets Java 21. Any JDK 21+ works, since Maven compiles with `--release 21`. For example: `JAVA_HOME=$(brew --prefix openjdk)/libexec/openjdk.jdk/Contents/Home mvn test`.
 
 ## Architecture on Kubernetes
 
@@ -118,6 +129,7 @@ mvn -pl benchmark-runner -am spring-boot:run
 - **`full` is not "wrong".** With few sessions it's the most accurate option. The point is the growth curve: with 50 sessions it gets expensive and eventually hits the context window.
 - **Prompt caching** would cut the input cost of `full` a lot. That's a planned 4th variant (`full-cached`), so the comparison stays fair.
 - The memory upkeep cost of `smart` is **counted** (`event_type = 'memory'`). Without it the comparison would be dishonest.
+- Fact consolidation replaces a user's facts in one transaction. A malformed or empty extraction keeps the previous facts, so one bad Haiku response can't wipe memory.
 
 ## Roadmap
 
