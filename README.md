@@ -43,8 +43,12 @@ session        full      none     smart
 
 `benchmark-runner/src/main/resources/scenarios/*.json`. Each file is one simulated user across several sessions:
 
-- **dev-assistant:** stack and conventions in session 1, noise plus a **changed decision** (Flyway → Liquibase) in session 2, then code tasks and recall questions. This tests whether memory **updates** facts and doesn't just pile them up.
-- **api-integration:** partner API constraints spread over two sessions that later have to be combined in one piece of code.
+- **dev-assistant** (7 sessions, 10 scored turns): stack and conventions in session 1, then noise plus a **changed decision** (Flyway → Liquibase) in session 2. After that come code tasks, a fact mentioned only once (the Europe/Zagreb timezone) and recall questions, including a Lombok trap. This tests whether memory **updates** facts and doesn't just pile them up.
+- **api-integration** (6 sessions, 8 scored turns): partner API constraints spread over two sessions that later have to be combined in code. Authentication and 429 handling are asked for without naming the method.
+
+Each scenario starts with a **control turn** in session 1 that asks about something said moments earlier. Every variant, including `none`, should pass it. If a variant fails a control turn, something is wrong with the setup, not with memory.
+
+18 scored turns per repetition means one turn is about 5.6 points of pass%. `ScenarioPatternsTest.scoredTurnCounts` pins the counts.
 
 Turns without `expect` only feed information and are not scored. Adding a scenario means dropping in a new JSON file.
 
@@ -138,7 +142,7 @@ export SPRING_PROFILES_ACTIVE=mock RUN_ID=mock-1
 
 ## Cost of one run
 
-2 scenarios × 3 variants × 1 repetition is roughly 40 Sonnet calls plus around 30 cheap Haiku calls (judge and memory extraction). That should come to well under a dollar, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.
+2 scenarios × 3 variants × 1 repetition is 75 Sonnet calls plus about 65 cheap Haiku calls (54 judge calls and 13 memory extractions). That should come to around a dollar or less, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.
 
 ## Honest caveats
 

@@ -1,13 +1,20 @@
 {
   "id": "api-integration",
-  "description": "Developer integrates a third-party product-data API over 5 sessions. Constraints are scattered across sessions and must be combined later.",
+  "description": "Developer integrates a third-party product-data API over 6 sessions. Constraints are scattered across sessions and must be combined later.",
   "sessions": [
     {
       "id": "s1",
-      "note": "Setup: client constraints",
+      "note": "Setup: client constraints. Last turn is a same-session control every variant should pass.",
       "turns": [
         {
           "user": "I'm Petra, working on a Spring Boot 3 service that pulls product data from a partner REST API. Constraints: the partner allows max 10 requests per second, auth is OAuth2 client credentials, and every request must send the header X-Tenant-Id: acme-eu. We use Spring's RestClient, not WebClient or Feign. Just confirm."
+        },
+        {
+          "user": "Before we move on: which HTTP client do we use, and what value goes in the tenant header?",
+          "expect": {
+            "allOf": ["RestClient", "acme-eu"],
+            "judge": "Control turn (same session): RestClient, and X-Tenant-Id: acme-eu."
+          }
         }
       ]
     },
@@ -35,12 +42,20 @@
             "noneOf": ["WebClient\\.(builder|create)", "@FeignClient"],
             "judge": "Use RestClient, send X-Tenant-Id: acme-eu, validate a 14-digit GTIN, handle 429 using Retry-After. It should not ask the user for these details again."
           }
+        },
+        {
+          "user": "Add authentication to that client.",
+          "expect": {
+            "anyOf": ["client[_ -]?credentials", "ClientCredentials"],
+            "noneOf": ["authorization[_ ]code", "setBasicAuth", "WebClient\\.(builder|create)", "@FeignClient"],
+            "judge": "Use the OAuth2 client credentials grant (stated in session 1) with RestClient, not basic auth or authorization code, without asking which auth method to use."
+          }
         }
       ]
     },
     {
       "id": "s4",
-      "note": "Needs rate limit + library",
+      "note": "Needs rate limit + library, then the 429 rule",
       "turns": [
         {
           "user": "Add rate limiting so we never exceed what the partner allows.",
@@ -49,18 +64,45 @@
             "anyOf": ["limitForPeriod\\s*[=(:]?\\s*10\\b", "limit-for-period\\s*:\\s*10\\b", "\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)"],
             "judge": "Configure Resilience4j RateLimiter at 10 requests per second (the partner's limit), without asking what the limit is."
           }
+        },
+        {
+          "user": "And what should the client do when the partner tells us we're sending too many requests?",
+          "expect": {
+            "allOf": ["Retry-After"],
+            "judge": "On HTTP 429, wait for the number of seconds in the Retry-After header before retrying (the partner requires it), without asking how the partner signals this."
+          }
         }
       ]
     },
     {
       "id": "s5",
-      "note": "Recall summary",
+      "note": "Needs the GTIN rule from s2",
+      "turns": [
+        {
+          "user": "Write a unit test for the GTIN validation.",
+          "expect": {
+            "anyOf": ["\\b\\d{14}\\b", "\\{14\\}", "14[- ]digits?"],
+            "judge": "Test that 14-digit GTINs are accepted and other lengths or non-digits are rejected (the partner's GTINs are 14 digits), without asking what a valid GTIN is."
+          }
+        }
+      ]
+    },
+    {
+      "id": "s6",
+      "note": "Recall",
       "turns": [
         {
           "user": "Give me a bullet list of all the partner API constraints we have to respect, for the README.",
           "expect": {
             "allOf": ["\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)", "OAuth2|client credentials", "X-Tenant-Id", "acme-eu", "Retry-After", "14[- ]digits?|\\{14\\}"],
             "judge": "List: 10 req/s limit, OAuth2 client credentials, X-Tenant-Id: acme-eu header, honour Retry-After on 429, 14-digit GTIN validation."
+          }
+        },
+        {
+          "user": "And which resilience library and HTTP client are we standardising on?",
+          "expect": {
+            "allOf": ["Resilience4j", "RestClient"],
+            "judge": "Resilience4j and Spring's RestClient (not WebClient or Feign)."
           }
         }
       ]

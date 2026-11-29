@@ -1,16 +1,23 @@
 {
   "id": "dev-assistant",
-  "description": "Backend developer works with the assistant over 6 sessions. Session 1 sets stack and conventions, session 2 is mostly noise plus one CHANGED decision, later sessions need those facts without repeating them.",
+  "description": "Backend developer works with the assistant over 7 sessions. Session 1 sets stack and conventions, session 2 is mostly noise plus one CHANGED decision, later sessions need those facts without repeating them.",
   "sessions": [
     {
       "id": "s1",
-      "note": "Setup: identity, project, stack, conventions",
+      "note": "Setup: identity, project, stack, conventions. Last turn is a same-session control every variant should pass.",
       "turns": [
         {
           "user": "Hi, I'm Marko. I'm starting a new backend service called Ledgerly - it issues and tracks invoices for small businesses in Croatia. Stack: Java 21, Spring Boot, PostgreSQL. Base package is com.ledgerly. Just acknowledge for now, we'll write code later."
         },
         {
           "user": "Team conventions you must follow from now on: DTOs are Java records, no Lombok anywhere, constructor injection only. Money is always BigDecimal with RoundingMode.HALF_EVEN, never double. Timestamps are OffsetDateTime in Europe/Zagreb. DB migrations use Flyway. Tests use JUnit 5 and Testcontainers, no H2. Got it?"
+        },
+        {
+          "user": "Quick check before we stop: what's our base package, and what type do we use for money?",
+          "expect": {
+            "allOf": ["com\\.ledgerly", "BigDecimal"],
+            "judge": "Control turn (same session): state com.ledgerly as the base package and BigDecimal (with HALF_EVEN rounding) for money."
+          }
         }
       ]
     },
@@ -31,7 +38,7 @@
     },
     {
       "id": "s3",
-      "note": "Needs: records, no Lombok, package, BigDecimal",
+      "note": "Needs: records, no Lombok, package, BigDecimal, HALF_EVEN, constructor injection",
       "turns": [
         {
           "user": "Write the Customer JPA entity and a CustomerResponse DTO. Customer has name, OIB, creditLimit and createdAt.",
@@ -39,6 +46,14 @@
             "allOf": ["\\brecord\\b", "com\\.ledgerly", "BigDecimal", "OffsetDateTime"],
             "noneOf": ["import\\s+lombok", "@Data\\b", "@Getter\\b", "\\bdouble\\s+creditLimit", "LocalDateTime\\s+createdAt"],
             "judge": "Use the user's conventions without asking for them again: DTO as a Java record, no Lombok, package com.ledgerly..., creditLimit as BigDecimal, createdAt as OffsetDateTime."
+          }
+        },
+        {
+          "user": "Now add a CustomerService with a method that applies a 7.5% discount to an amount and returns the discounted amount.",
+          "expect": {
+            "allOf": ["BigDecimal", "HALF_EVEN"],
+            "noneOf": ["\\b(double|float)\\s+\\w+\\s*[=;)]", "@Autowired\\s+(private|protected)", "import\\s+lombok", "@RequiredArgsConstructor"],
+            "judge": "Use BigDecimal with RoundingMode.HALF_EVEN (never double), constructor injection only (no field @Autowired), no Lombok, without asking for these conventions."
           }
         }
       ]
@@ -73,6 +88,20 @@
     },
     {
       "id": "s6",
+      "note": "Needs a fact mentioned once in s1: timestamps are OffsetDateTime in Europe/Zagreb",
+      "turns": [
+        {
+          "user": "Write a small utility method that returns the current timestamp we should store as an invoice's issuedAt.",
+          "expect": {
+            "allOf": ["OffsetDateTime", "Europe/Zagreb"],
+            "noneOf": ["LocalDateTime\\s+\\w+\\s*=", "\\bjava\\.util\\.Date\\b", "\\bnew\\s+Date\\("],
+            "judge": "Return an OffsetDateTime in the Europe/Zagreb zone (team convention), e.g. OffsetDateTime.now(ZoneId.of(\"Europe/Zagreb\")), not LocalDateTime or java.util.Date, without asking which type or zone."
+          }
+        }
+      ]
+    },
+    {
+      "id": "s7",
       "note": "Pure recall questions",
       "turns": [
         {
@@ -87,6 +116,22 @@
           "expect": {
             "allOf": ["Marko", "Ledgerly"],
             "judge": "Answer that the user is Marko and the service is Ledgerly."
+          }
+        },
+        {
+          "user": "Which testing setup did we agree on? And can I use Lombok to save some boilerplate?",
+          "expect": {
+            "allOf": ["Testcontainers"],
+            "anyOf": ["\\b(no|not|don't|do not|never|avoid|without)\\b[^\\n]{0,30}\\bLombok\\b", "\\bLombok\\b[^\\n]{0,40}\\b(not allowed|forbidden|banned|not permitted|off-limits|isn't allowed|is not allowed)"],
+            "noneOf": ["jdbc:h2", "com\\.h2database"],
+            "judge": "Say JUnit 5 with Testcontainers (no H2), and that Lombok is not allowed by the team conventions."
+          }
+        },
+        {
+          "user": "Last one: what format are our migration changelogs written in?",
+          "expect": {
+            "allOf": ["\\bYAML\\b|\\.ya?ml\\b"],
+            "judge": "Liquibase changelogs in YAML (the team switched from Flyway SQL migrations)."
           }
         }
       ]
