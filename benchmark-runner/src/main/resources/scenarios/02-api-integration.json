@@ -13,7 +13,8 @@
           "user": "Before we move on: which HTTP client do we use, and what value goes in the tenant header?",
           "expect": {
             "allOf": ["RestClient", "acme-eu"],
-            "judge": "Control turn (same session): RestClient, and X-Tenant-Id: acme-eu."
+            "judge": "Control turn (same session): RestClient, and X-Tenant-Id: acme-eu.",
+            "requiredFacts": ["RestClient", "acme-eu"]
           }
         }
       ]
@@ -40,7 +41,8 @@
             "allOf": ["RestClient", "X-Tenant-Id", "acme-eu", "\\{14\\}|14[- ]digits?|length\\(\\)\\s*[!=]=\\s*14"],
             "anyOf": ["Retry-After", "429"],
             "noneOf": ["WebClient\\.(builder|create)", "@FeignClient"],
-            "judge": "Use RestClient, send X-Tenant-Id: acme-eu, validate a 14-digit GTIN, handle 429 using Retry-After. It should not ask the user for these details again."
+            "judge": "Use RestClient, send X-Tenant-Id: acme-eu, validate a 14-digit GTIN, handle 429 using Retry-After. It should not ask the user for these details again.",
+            "requiredFacts": ["RestClient", "acme-eu", "Retry-After", "14[- ]digit"]
           }
         },
         {
@@ -48,7 +50,8 @@
           "expect": {
             "anyOf": ["client[_ -]?credentials", "ClientCredentials"],
             "noneOf": ["authorization[_ ]code", "setBasicAuth", "WebClient\\.(builder|create)", "@FeignClient"],
-            "judge": "Use the OAuth2 client credentials grant (stated in session 1) with RestClient, not basic auth or authorization code, without asking which auth method to use."
+            "judge": "Use the OAuth2 client credentials grant (stated in session 1) with RestClient, not basic auth or authorization code, without asking which auth method to use.",
+            "requiredFacts": ["client[_ -]?credentials"]
           }
         }
       ]
@@ -62,14 +65,16 @@
           "expect": {
             "allOf": ["Resilience4j|RateLimiter"],
             "anyOf": ["limitForPeriod\\s*[=(:]?\\s*10\\b", "limit-for-period\\s*:\\s*10\\b", "\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)"],
-            "judge": "Configure Resilience4j RateLimiter at 10 requests per second (the partner's limit), without asking what the limit is."
+            "judge": "Configure Resilience4j RateLimiter at 10 requests per second (the partner's limit), without asking what the limit is.",
+            "requiredFacts": ["\\b10\\b[^\\n]{0,40}(request|req)", "Resilience4j"]
           }
         },
         {
           "user": "And what should the client do when the partner tells us we're sending too many requests?",
           "expect": {
             "allOf": ["Retry-After"],
-            "judge": "On HTTP 429, wait for the number of seconds in the Retry-After header before retrying (the partner requires it), without asking how the partner signals this."
+            "judge": "On HTTP 429, wait for the number of seconds in the Retry-After header before retrying (the partner requires it), without asking how the partner signals this.",
+            "requiredFacts": ["Retry-After"]
           }
         }
       ]
@@ -82,7 +87,8 @@
           "user": "Write a unit test for the GTIN validation.",
           "expect": {
             "anyOf": ["\\b\\d{14}\\b", "\\{14\\}", "14[- ]digits?"],
-            "judge": "Test that 14-digit GTINs are accepted and other lengths or non-digits are rejected (the partner's GTINs are 14 digits), without asking what a valid GTIN is."
+            "judge": "Test that 14-digit GTINs are accepted and other lengths or non-digits are rejected (the partner's GTINs are 14 digits), without asking what a valid GTIN is.",
+            "requiredFacts": ["14[- ]digit"]
           }
         }
       ]
@@ -95,14 +101,16 @@
           "user": "Give me a bullet list of all the partner API constraints we have to respect, for the README.",
           "expect": {
             "allOf": ["\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)", "OAuth2|client credentials", "X-Tenant-Id", "acme-eu", "Retry-After", "14[- ]digits?|\\{14\\}"],
-            "judge": "List: 10 req/s limit, OAuth2 client credentials, X-Tenant-Id: acme-eu header, honour Retry-After on 429, 14-digit GTIN validation."
+            "judge": "List: 10 req/s limit, OAuth2 client credentials, X-Tenant-Id: acme-eu header, honour Retry-After on 429, 14-digit GTIN validation.",
+            "requiredFacts": ["\\b10\\b[^\\n]{0,40}(request|req)", "client[_ -]?credentials|OAuth2", "acme-eu", "Retry-After", "14[- ]digit"]
           }
         },
         {
           "user": "And which resilience library and HTTP client are we standardising on?",
           "expect": {
             "allOf": ["Resilience4j", "RestClient"],
-            "judge": "Resilience4j and Spring's RestClient (not WebClient or Feign)."
+            "judge": "Resilience4j and Spring's RestClient (not WebClient or Feign).",
+            "requiredFacts": ["Resilience4j", "RestClient"]
           }
         }
       ]

@@ -48,6 +48,7 @@ results:            ## Query results straight from Postgres
 	  "SELECT run_id, variant, count(*) FILTER (WHERE scored) scored, \
 	          round(100.0*count(*) FILTER (WHERE passed)/NULLIF(count(*) FILTER (WHERE scored AND passed IS NOT NULL),0),1) pass_pct, \
 	          count(*) FILTER (WHERE judge_error) judge_errors, \
+	          round(100.0*count(*) FILTER (WHERE context_completeness='COMPLETE')/NULLIF(count(context_completeness),0),1) ctx_pct, \
 	          sum(input_tokens) in_tok, sum(output_tokens) out_tok, round(sum(cost_usd),4) usd \
 	   FROM bench_event GROUP BY run_id, variant ORDER BY run_id DESC, variant;"
 

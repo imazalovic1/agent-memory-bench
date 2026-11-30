@@ -73,10 +73,63 @@ class ScenarioPatternsTest {
                     .toList();
             assertThat(expects).as(s.id() + " has scored turns").isNotEmpty();
             expects.stream()
-                    .flatMap(e -> Stream.of(e.allOf(), e.anyOf(), e.noneOf()))
+                    .flatMap(e -> Stream.of(e.allOf(), e.anyOf(), e.noneOf(), e.requiredFacts()))
                     .filter(l -> l != null)
                     .flatMap(List::stream)
                     .forEach(Pattern::compile);
+        }
+    }
+
+    // --- requiredFacts (context completeness) ---
+
+    @Test
+    void everyScoredTurnListsTheFactsItNeeds() throws Exception {
+        for (Scenario s : scenarios()) {
+            for (Scenario.Session session : s.sessions()) {
+                for (Scenario.Turn turn : session.turns()) {
+                    if (turn.expect() != null) {
+                        assertThat(turn.expect().requiredFacts())
+                                .as(s.id() + " " + session.id() + ": " + turn.user())
+                                .isNotEmpty();
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Replays each scenario's user messages as the two extremes of memory: everything said so far
+     * (what full sees) must contain every required fact, and only the current session (what none sees)
+     * must not, except for the session-1 control turns. Guards against facts the user never stated, and
+     * against patterns so loose that the session's own small talk satisfies them.
+     */
+    @Test
+    void requiredFactsAreStatedEarlierAndNotTrivial() throws Exception {
+        for (Scenario s : scenarios()) {
+            List<String> everythingSoFar = new ArrayList<>();
+            for (Scenario.Session session : s.sessions()) {
+                List<String> thisSession = new ArrayList<>();
+                for (Scenario.Turn turn : session.turns()) {
+                    if (turn.expect() != null) {
+                        String where = s.id() + " " + session.id() + ": " + turn.user();
+                        List<String> full = new ArrayList<>(everythingSoFar);
+                        full.addAll(thisSession);
+                        var fullCtx = ContextCompleteness.evaluate(turn.expect().requiredFacts(), full);
+                        assertThat(fullCtx.missingFacts()).as("full context, " + where).isEmpty();
+
+                        var noneCtx = ContextCompleteness.evaluate(turn.expect().requiredFacts(), thisSession);
+                        if (session.id().equals("s1")) {
+                            assertThat(noneCtx.label()).as("control turn, " + where)
+                                    .isEqualTo(ContextCompleteness.COMPLETE);
+                        } else {
+                            assertThat(noneCtx.label()).as("session-only context, " + where)
+                                    .isNotEqualTo(ContextCompleteness.COMPLETE);
+                        }
+                    }
+                    thisSession.add(turn.user());
+                }
+                everythingSoFar.addAll(thisSession);
+            }
         }
     }
 

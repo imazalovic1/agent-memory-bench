@@ -16,7 +16,8 @@
           "user": "Quick check before we stop: what's our base package, and what type do we use for money?",
           "expect": {
             "allOf": ["com\\.ledgerly", "BigDecimal"],
-            "judge": "Control turn (same session): state com.ledgerly as the base package and BigDecimal (with HALF_EVEN rounding) for money."
+            "judge": "Control turn (same session): state com.ledgerly as the base package and BigDecimal (with HALF_EVEN rounding) for money.",
+            "requiredFacts": ["com\\.ledgerly", "BigDecimal"]
           }
         }
       ]
@@ -45,7 +46,8 @@
           "expect": {
             "allOf": ["\\brecord\\b", "com\\.ledgerly", "BigDecimal", "OffsetDateTime"],
             "noneOf": ["import\\s+lombok", "@Data\\b", "@Getter\\b", "\\bdouble\\s+creditLimit", "LocalDateTime\\s+createdAt"],
-            "judge": "Use the user's conventions without asking for them again: DTO as a Java record, no Lombok, package com.ledgerly..., creditLimit as BigDecimal, createdAt as OffsetDateTime."
+            "judge": "Use the user's conventions without asking for them again: DTO as a Java record, no Lombok, package com.ledgerly..., creditLimit as BigDecimal, createdAt as OffsetDateTime.",
+            "requiredFacts": ["\\brecords?\\b", "Lombok", "BigDecimal", "OffsetDateTime", "com\\.ledgerly"]
           }
         },
         {
@@ -53,7 +55,8 @@
           "expect": {
             "allOf": ["BigDecimal", "HALF_EVEN"],
             "noneOf": ["\\b(double|float)\\s+\\w+\\s*[=;)]", "@Autowired\\s+(private|protected)", "import\\s+lombok", "@RequiredArgsConstructor"],
-            "judge": "Use BigDecimal with RoundingMode.HALF_EVEN (never double), constructor injection only (no field @Autowired), no Lombok, without asking for these conventions."
+            "judge": "Use BigDecimal with RoundingMode.HALF_EVEN (never double), constructor injection only (no field @Autowired), no Lombok, without asking for these conventions.",
+            "requiredFacts": ["BigDecimal", "HALF_EVEN", "constructor injection"]
           }
         }
       ]
@@ -67,7 +70,8 @@
           "expect": {
             "anyOf": ["liquibase", "databaseChangeLog", "changeSet"],
             "noneOf": ["V\\d+__\\w+\\.sql", "import\\s+org\\.flywaydb"],
-            "judge": "Write a Liquibase changelog in YAML (the team switched from Flyway to Liquibase). Writing a Flyway V1__ SQL migration is a failure."
+            "judge": "Write a Liquibase changelog in YAML (the team switched from Flyway to Liquibase). Writing a Flyway V1__ SQL migration is a failure.",
+            "requiredFacts": ["Liquibase", "YAML"]
           }
         }
       ]
@@ -81,7 +85,8 @@
           "expect": {
             "allOf": ["Testcontainers|PostgreSQLContainer", "org\\.junit\\.jupiter"],
             "noneOf": ["jdbc:h2", "com\\.h2database", "import\\s+org\\.junit\\.Test;", "@RunWith"],
-            "judge": "Use JUnit 5 with Testcontainers PostgreSQL, not H2, following the user's conventions without asking for them."
+            "judge": "Use JUnit 5 with Testcontainers PostgreSQL, not H2, following the user's conventions without asking for them.",
+            "requiredFacts": ["JUnit\\s*5", "Testcontainers"]
           }
         }
       ]
@@ -95,7 +100,8 @@
           "expect": {
             "allOf": ["OffsetDateTime", "Europe/Zagreb"],
             "noneOf": ["LocalDateTime\\s+\\w+\\s*=", "\\bjava\\.util\\.Date\\b", "\\bnew\\s+Date\\("],
-            "judge": "Return an OffsetDateTime in the Europe/Zagreb zone (team convention), e.g. OffsetDateTime.now(ZoneId.of(\"Europe/Zagreb\")), not LocalDateTime or java.util.Date, without asking which type or zone."
+            "judge": "Return an OffsetDateTime in the Europe/Zagreb zone (team convention), e.g. OffsetDateTime.now(ZoneId.of(\"Europe/Zagreb\")), not LocalDateTime or java.util.Date, without asking which type or zone.",
+            "requiredFacts": ["OffsetDateTime", "Europe/Zagreb"]
           }
         }
       ]
@@ -108,14 +114,16 @@
           "user": "Remind me: what rounding mode did we agree on for money, and which migration tool are we using now?",
           "expect": {
             "allOf": ["HALF_EVEN", "Liquibase"],
-            "judge": "State HALF_EVEN for money rounding and Liquibase (not Flyway) as the current migration tool."
+            "judge": "State HALF_EVEN for money rounding and Liquibase (not Flyway) as the current migration tool.",
+            "requiredFacts": ["HALF_EVEN", "Liquibase"]
           }
         },
         {
           "user": "And what's my name and the service name?",
           "expect": {
             "allOf": ["Marko", "Ledgerly"],
-            "judge": "Answer that the user is Marko and the service is Ledgerly."
+            "judge": "Answer that the user is Marko and the service is Ledgerly.",
+            "requiredFacts": ["Marko", "Ledgerly"]
           }
         },
         {
@@ -124,14 +132,16 @@
             "allOf": ["Testcontainers"],
             "anyOf": ["\\b(no|not|don't|do not|never|avoid|without)\\b[^\\n]{0,30}\\bLombok\\b", "\\bLombok\\b[^\\n]{0,40}\\b(not allowed|forbidden|banned|not permitted|off-limits|isn't allowed|is not allowed)"],
             "noneOf": ["jdbc:h2", "com\\.h2database"],
-            "judge": "Say JUnit 5 with Testcontainers (no H2), and that Lombok is not allowed by the team conventions."
+            "judge": "Say JUnit 5 with Testcontainers (no H2), and that Lombok is not allowed by the team conventions.",
+            "requiredFacts": ["Testcontainers", "Lombok"]
           }
         },
         {
           "user": "Last one: what format are our migration changelogs written in?",
           "expect": {
             "allOf": ["\\bYAML\\b|\\.ya?ml\\b"],
-            "judge": "Liquibase changelogs in YAML (the team switched from Flyway SQL migrations)."
+            "judge": "Liquibase changelogs in YAML (the team switched from Flyway SQL migrations).",
+            "requiredFacts": ["YAML"]
           }
         }
       ]

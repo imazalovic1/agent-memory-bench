@@ -19,9 +19,13 @@ public record Scenario(String id, String description, List<Session> sessions) {
      *
      * @param allOf  every pattern must match
      * @param anyOf  at least one pattern must match
-     * @param noneOf no pattern may match (catches stale / forgotten / hallucinated facts)
-     * @param judge  what a correct answer looks like, evaluated by the LLM judge
+     * @param noneOf        no pattern may match (catches stale / forgotten / hallucinated facts)
+     * @param judge         what a correct answer looks like, evaluated by the LLM judge
+     * @param requiredFacts one regex per fact the answer needs, matched against the agent's memory context
+     *                      (not the answer) to score context completeness. Patterns must fit both the
+     *                      user's own words and the paraphrased facts smart memory stores.
      */
-    public record Expect(List<String> allOf, List<String> anyOf, List<String> noneOf, String judge) {
+    public record Expect(List<String> allOf, List<String> anyOf, List<String> noneOf, String judge,
+                         List<String> requiredFacts) {
     }
 }

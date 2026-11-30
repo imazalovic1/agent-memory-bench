@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -54,11 +55,10 @@ class AgentService {
 
     Dtos.ChatResult chat(Dtos.ChatRequest req) {
         String systemPrompt = props.systemPrompt();
-        int retrieved = 0;
+        List<String> facts = List.of();
 
         if (props.mode() == MemoryMode.SMART) {
-            List<String> facts = longTermMemory.retrieve(req.userId(), req.message());
-            retrieved = facts.size();
+            facts = longTermMemory.retrieve(req.userId(), req.message());
             if (!facts.isEmpty()) {
                 systemPrompt += "\n\nWhat you know about this user and their project from previous sessions:\n- "
                         + String.join("\n- ", facts);
@@ -67,6 +67,11 @@ class AgentService {
 
         String conversationId = conversationId(req.userId(), req.sessionId());
         String finalSystemPrompt = systemPrompt;
+
+        // Everything memory puts in front of the model for this turn: injected facts + the history the
+        // memory advisor will add. The runner checks it for the facts the answer needs (context completeness).
+        List<String> memoryContext = new ArrayList<>(facts);
+        chatMemory.get(conversationId).forEach(m -> memoryContext.add(m.getText()));
 
         long t0 = System.nanoTime();
         ChatResponse response = chatClient.prompt()
@@ -92,7 +97,8 @@ class AgentService {
                 usage.input(),
                 usage.output(),
                 latencyMs,
-                retrieved);
+                facts.size(),
+                memoryContext);
     }
 
     Dtos.EndSessionResult endSession(Dtos.EndSessionRequest req) {

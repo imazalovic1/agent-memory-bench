@@ -19,18 +19,28 @@ Every call is one row in `bench_event` (Postgres):
 - **Cost (USD):** from the per-model pricing in `benchmark-runner/application.yml`
 - **Latency:** per request
 - **Success:** case-insensitive regex checks (`allOf` / `anyOf` / `noneOf`) plus an **LLM judge** (Haiku). The judge sees the ground truth from earlier sessions.
+- **Context completeness:** did memory put every fact the answer needs in front of the model? Each scored turn lists its `requiredFacts`, one regex per fact. The runner checks them against what the agent actually sent Claude this turn, returned as `memoryContext`:
+  - `smart`: the retrieved facts plus this session's history
+  - `full`: all history
+  - `none`: this session's history
+
+  The turn is labelled `COMPLETE`, `PARTIAL` or `INSUFFICIENT`. This splits failures in two:
+  - `mem_f`: the facts weren't in context, so memory failed
+  - `ans_f`: the facts were there and the answer was still wrong, so the model or the prompt failed
+
+  The method follows Zep's [testing guide](https://www.getzep.com/ai-agents/how-to-test-agent-memory/), which makes completeness the primary metric because "if the right facts weren't retrieved, no prompt engineering will save the answer".
 - **"Asked for known info":** the judge flags answers where the agent asked for something the user had already told it
-- **Spread:** pass% is also computed per repetition. `min%` / `max%` / `sd` show how much it moves between runs (`sd` is `-` with one repetition). With 8 scored turns per repetition, one turn is 12.5 points, so a difference between variants smaller than the spread is probably noise.
+- **Spread:** pass% is also computed per repetition. `min%` / `max%` / `sd` show how much it moves between runs (`sd` is `-` with one repetition). With 18 scored turns per repetition, one turn is about 5.6 points, so a difference between variants smaller than the spread is probably noise.
 - **Judge errors:** the judge is retried once. If it still fails, a turn whose regex checks passed gets `passed = NULL` and `judge_error = true`. It is left out of `pass%` instead of counting as a failure, and is shown in the `errors` column. A turn that already failed its regex checks still fails.
 - **Retrieved facts:** how many long-term facts `smart` injected (`retrieved_facts`, chat rows). Memory rows record how many facts were kept after consolidation in `facts_stored`.
 
 The run ends with a table like this one (the numbers are illustrative only):
 
 ```
-variant reps  scored   pass%   min%   max%    sd errors  asked    chat_in  chat_out   mem_tok   cost_usd    avg_ms
-full       3      24    87.5   75.0  100.0  12.5      0      0    183702     29628         0     0.6636      8123
-none       3      24    29.2   25.0   37.5   7.2      0     18     42633     24360         0     0.3288      6020
-smart      3      24    79.2   62.5   87.5  14.4      0      3     59628     27033     22263     0.3933      6410
+variant reps  scored   pass%   min%   max%    sd errors  asked     ctx%  mem_f  ans_f    chat_in  chat_out   mem_tok   cost_usd    avg_ms
+full       3      54    87.0   83.3   94.4   5.8      0      0    100.0      0      7    359853    110265         0     1.8225     10323
+none       3      54    16.7   11.1   22.2   5.6      0     45     11.1     45      0     37452     71643         0     0.7914      7216
+smart      3      54    57.4   50.0   66.7   8.5      0     12     61.1     17      6     54306     90918    126144     1.0458      8570
 
 Avg input tokens per request, by session:
 session        full      none     smart

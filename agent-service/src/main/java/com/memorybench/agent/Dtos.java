@@ -27,7 +27,9 @@ public final class Dtos {
             int inputTokens,
             int outputTokens,
             long latencyMs,
-            int retrievedFacts
+            int retrievedFacts,
+            /* injected facts + loaded history, i.e. what memory gave the model this turn */
+            List<String> memoryContext
     ) {
     }
 

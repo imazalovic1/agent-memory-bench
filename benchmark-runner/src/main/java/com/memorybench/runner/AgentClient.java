@@ -4,13 +4,14 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 /** Thin HTTP client for one agent variant. */
 class AgentClient {
 
     record ChatResult(String answer, String mode, String model, int inputTokens, int outputTokens,
-                      long latencyMs, int retrievedFacts) {
+                      long latencyMs, int retrievedFacts, List<String> memoryContext) {
     }
 
     record EndSessionResult(String mode, String model, int inputTokens, int outputTokens,

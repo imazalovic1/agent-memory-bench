@@ -89,13 +89,18 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                 AgentClient.ChatResult r = client.chat(userId, session.id(), turn.user());
 
                 Evaluator.Verdict v = null;
+                ContextCompleteness.Result ctx = null;
                 if (turn.expect() != null) {
                     List<String> context = new ArrayList<>(earlierUserMessages);
                     context.addAll(thisSession);
                     v = evaluator.evaluate(turn.expect(), turn.user(), r.answer(), context);
+                    if (turn.expect().requiredFacts() != null && !turn.expect().requiredFacts().isEmpty()) {
+                        ctx = ContextCompleteness.evaluate(turn.expect().requiredFacts(), r.memoryContext());
+                    }
                     String outcome = v.passed() == null ? "JUDGE_ERROR" : v.passed() ? "PASS" : "FAIL";
-                    log.info("[{}] {} {} turn {}: {} {}", variant, scenario.id(), session.id(), t,
-                            outcome, v.failedChecks());
+                    log.info("[{}] {} {} turn {}: {} {} ctx={}{}", variant, scenario.id(), session.id(), t,
+                            outcome, v.failedChecks(), ctx == null ? "-" : ctx.label(),
+                            ctx == null || ctx.missingFacts().isEmpty() ? "" : " missing=" + ctx.missingFacts());
                 }
 
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), t,
@@ -103,6 +108,8 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                         props.cost(r.model(), r.inputTokens(), r.outputTokens()), r.latencyMs(),
                         v != null, v == null ? null : v.passed(), v == null ? null : v.askedForKnownInfo(),
                         v == null ? null : v.judgeError(), r.retrievedFacts(), null,
+                        ctx == null ? null : ctx.label(),
+                        ctx == null || ctx.missingFacts().isEmpty() ? null : String.join("; ", ctx.missingFacts()),
                         v == null ? null : String.join("; ", v.failedChecks()),
                         v == null ? null : v.reason(), turn.user(), r.answer()));
 
@@ -114,7 +121,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), null,
                         "memory", m.model(), m.inputTokens(), m.outputTokens(),
                         props.cost(m.model(), m.inputTokens(), m.outputTokens()), m.latencyMs(),
-                        false, null, null, null, null, m.factsStored(), null, null, null, null));
+                        false, null, null, null, null, m.factsStored(), null, null, null, null, null, null));
             }
             earlierUserMessages.addAll(thisSession);
         }
@@ -137,18 +144,21 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
     private void printReport(String runId) {
         StringBuilder sb = new StringBuilder("\n\n=== RESULTS run=").append(runId).append(" ===\n");
-        String format = "%-7s %4s %7s %7s %6s %6s %5s %6s %6s %10s %9s %9s %10s %9s%n";
+        String format = "%-7s %4s %7s %7s %6s %6s %5s %6s %6s %8s %6s %6s %10s %9s %9s %10s %9s%n";
         sb.append(String.format(format, "variant", "reps", "scored", "pass%", "min%", "max%", "sd",
-                "errors", "asked", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
+                "errors", "asked", "ctx%", "mem_f", "ans_f", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
         for (Map<String, Object> row : store.summary(runId)) {
             sb.append(String.format(format,
                     row.get("variant"), cell(row, "reps"), row.get("scored_turns"), cell(row, "pass_pct"),
                     cell(row, "min_pct"), cell(row, "max_pct"), cell(row, "sd_pct"),
                     row.get("judge_errors"), row.get("asked_known"),
+                    cell(row, "ctx_pct"), row.get("mem_fail"), row.get("ans_fail"),
                     row.get("chat_in"), row.get("chat_out"), row.get("memory_tokens"),
                     row.get("cost_usd"), row.get("avg_latency_ms")));
         }
         sb.append("min/max/sd: pass% across repetitions. A gap between variants within that range is likely noise.\n");
+        sb.append("ctx%: turns where memory put every needed fact in context. Failed turns split into "
+                + "mem_f (facts missing from context) and ans_f (facts there, answer still wrong).\n");
 
         sb.append("\nAvg input tokens per request, by session:\n");
         Map<Object, Map<Object, Object>> pivot = new TreeMap<>();
