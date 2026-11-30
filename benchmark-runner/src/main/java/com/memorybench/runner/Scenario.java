@@ -6,7 +6,10 @@ import java.util.List;
  * A multi-session conversation with one simulated user. Turns without {@code expect}
  * are setup turns (they feed information) and are not scored.
  */
-public record Scenario(String id, String description, List<Session> sessions) {
+public record Scenario(String id, String description, List<Session> sessions, String memoryFixture) {
+
+    // memoryFixture: folder under classpath cc-fixtures/ whose CLAUDE.md and memory/ seed Claude Code's
+    // memory before the run (cc-mem only). Null means the run starts with empty memory.
 
     public record Session(String id, String note, List<Turn> turns) {
     }

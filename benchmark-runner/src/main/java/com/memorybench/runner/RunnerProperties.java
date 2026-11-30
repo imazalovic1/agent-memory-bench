@@ -2,6 +2,7 @@ package com.memorybench.runner;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -10,6 +11,7 @@ import java.util.Map;
  * @param repetitions  how many times each scenario runs per variant (LLMs are non-deterministic)
  * @param judge        LLM-as-judge settings
  * @param pricing      model id -> USD per million tokens
+ * @param claudeCode   settings for variants whose URL is claude-code:mem / claude-code:nomem
  */
 @ConfigurationProperties(prefix = "runner")
 public record RunnerProperties(
@@ -18,9 +20,25 @@ public record RunnerProperties(
         String scenarios,
         int repetitions,
         Judge judge,
-        Map<String, Price> pricing
+        Map<String, Price> pricing,
+        ClaudeCode claudeCode
 ) {
     public record Judge(boolean enabled, String model) {
+    }
+
+    /**
+     * @param binary                the claude CLI
+     * @param repo                  git repo the agent works in; each run gets its own worktree of HEAD
+     * @param workDir               where worktrees and per-run memory folders are created
+     * @param model                 --model for every call
+     * @param effort                --effort for every call
+     * @param maxBudgetUsdPerTurn   --max-budget-usd for every call, a guard against runaway sessions
+     * @param timeout               a call that takes longer is killed
+     * @param hidePaths             repo paths deleted from every worktree (both arms) so the agent can't read
+     *                              the answer key: memory fixtures, scenarios, their tests
+     */
+    public record ClaudeCode(String binary, String repo, String workDir, String model, String effort,
+                             double maxBudgetUsdPerTurn, java.time.Duration timeout, List<String> hidePaths) {
     }
 
     public record Price(double inputPerMtok, double outputPerMtok) {

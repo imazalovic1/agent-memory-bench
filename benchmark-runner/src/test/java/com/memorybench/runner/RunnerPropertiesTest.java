@@ -11,7 +11,7 @@ class RunnerPropertiesTest {
 
     private final RunnerProperties props = new RunnerProperties("test", Map.of(), "", 1,
             new RunnerProperties.Judge(false, "m"),
-            Map.of("sonnet", new RunnerProperties.Price(2.00, 10.00)));
+            Map.of("sonnet", new RunnerProperties.Price(2.00, 10.00)), null);
 
     @Test
     void costIsPerMillionTokens() {
@@ -24,6 +24,6 @@ class RunnerPropertiesTest {
     void unknownOrMissingModelCostsNothing() {
         assertThat(props.cost("unknown", 1_000, 1_000)).isZero();
         assertThat(props.cost(null, 1_000, 1_000)).isZero();
-        assertThat(new RunnerProperties("t", Map.of(), "", 1, null, null).cost("sonnet", 1, 1)).isZero();
+        assertThat(new RunnerProperties("t", Map.of(), "", 1, null, null, null).cost("sonnet", 1, 1)).isZero();
     }
 }

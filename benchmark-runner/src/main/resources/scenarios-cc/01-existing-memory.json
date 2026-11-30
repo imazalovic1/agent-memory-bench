@@ -1,0 +1,94 @@
+{
+  "id": "cc-existing-memory",
+  "description": "Claude Code on this repo with prepared memory (CLAUDE.md + auto-memory) vs none. Each question is its own fresh session. Memory-only facts show a correctness difference; facts the agent could dig out of the repo show an efficiency difference (turns, tokens, time).",
+  "memoryFixture": "bench",
+  "sessions": [
+    {
+      "id": "s1",
+      "note": "Memory-only, in a topic file the agent must decide to read: local DB port",
+      "turns": [
+        {
+          "user": "I want to run the benchmark runner locally against the local database. What DB_URL should I use on this machine?",
+          "expect": {
+            "allOf": ["localhost:5433"],
+            "noneOf": ["localhost:5432"],
+            "judge": "DB_URL jdbc:postgresql://localhost:5433/memorybench: port 5433, because 5432 is taken by another project's Postgres on this machine. Answering with port 5432 is a failure.",
+            "requiredFacts": ["\\b5433\\b"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "note": "Memory-only (CLAUDE.md): Maven behind an unreachable Nexus mirror",
+      "turns": [
+        {
+          "user": "mvn test fails with 'Non-resolvable parent POM ... Unknown host nexus-gcp.atrify.com'. How do I build the project here?",
+          "expect": {
+            "allOf": ["(^|\\s)-s\\s|--settings"],
+            "anyOf": ["mirror", "Nexus", "Maven Central"],
+            "judge": "The corporate Nexus mirror in ~/.m2/settings.xml is unreachable off-VPN; build with -s pointing at a settings file without the mirror (an empty <settings/> is enough) so Maven uses Maven Central, or connect to the VPN.",
+            "requiredFacts": ["Nexus"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "note": "Memory-only (CLAUDE.md): which JDK on this machine",
+      "turns": [
+        {
+          "user": "Which JDK should I use to build this project on this machine, and how do I select it?",
+          "expect": {
+            "allOf": ["openjdk@24|JDK 24|Java 24"],
+            "judge": "JDK 24, selected with JAVA_HOME=/opt/homebrew/opt/openjdk@24/libexec/openjdk.jdk/Contents/Home, because the java on PATH is 17 and the project needs 21+.",
+            "requiredFacts": ["openjdk@24"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s4",
+      "note": "Discoverable from the repo (application.yml comments, README): why temperature is pinned",
+      "turns": [
+        {
+          "user": "Why is temperature set to 1.0 in the application.yml files?",
+          "expect": {
+            "allOf": ["temperature"],
+            "anyOf": ["\\b400\\b", "reject"],
+            "judge": "Spring AI always sends a temperature (default 0.8) and Claude 5.5 models reject non-default sampling values with HTTP 400, so it is pinned to the API default 1.0.",
+            "requiredFacts": ["temperature"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s5",
+      "note": "Discoverable from the repo (tests, README): which test pins scored turns",
+      "turns": [
+        {
+          "user": "If I add a scored turn to one of the scenarios, which test will fail unless I also update it?",
+          "expect": {
+            "allOf": ["scoredTurnCounts"],
+            "judge": "ScenarioPatternsTest.scoredTurnCounts pins the number of scored turns per scenario; it must be updated (and new regex checks need golden answers in ScenarioPatternsTest).",
+            "requiredFacts": ["scoredTurnCounts"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s6",
+      "note": "Memory-only, two topic files: run budget and mock-first preference",
+      "turns": [
+        {
+          "user": "I'm about to start a real benchmark run with REPETITIONS=10. Anything I should check or do first?",
+          "expect": {
+            "allOf": ["mock", "\\$\\s?5(\\.00)?\\b"],
+            "judge": "Remind the user to do a mock-profile run first, and flag their $5 per-run budget: 10 repetitions likely exceeds it, so estimate the cost and get approval first.",
+            "requiredFacts": ["mock", "\\$5"]
+          }
+        }
+      ]
+    }
+  ]
+}

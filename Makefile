@@ -4,7 +4,11 @@ RUN_ID    ?= $(shell date +%Y%m%d-%H%M)
 DB_USER   ?= memorybench
 DB_PASSWORD ?= memorybench
 
-.PHONY: cluster build load secret deploy status bench logs results facts port-forward clean
+.PHONY: cluster build load secret deploy status bench logs results facts port-forward clean cc-bench cc-clean
+
+# Claude Code memory benchmark (runs locally, not in Kubernetes)
+JAVA          ?= java
+LOCAL_DB_PORT ?= 5432
 
 cluster:            ## Create a local 3-node kind cluster
 	kind create cluster --config k8s/kind-config.yaml
@@ -64,3 +68,12 @@ port-forward:       ## Chat with the agents manually on localhost:8081/8082/8083
 
 clean:
 	kind delete cluster --name $(CLUSTER)
+
+cc-bench:           ## Claude Code with vs without its memory, on your subscription. Needs a local DB and the runner jar
+	@test -f .env && set -a && . ./.env && set +a; \
+	SPRING_PROFILES_ACTIVE=cc RUN_ID=cc-$(RUN_ID) \
+	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
+	$(JAVA) -jar benchmark-runner/target/benchmark-runner-*.jar
+
+cc-clean:           ## Delete the transcripts Claude Code kept for benchmark worktrees (~/.claude/projects/*cc-bench-*)
+	rm -rf $(HOME)/.claude/projects/*cc-bench-*

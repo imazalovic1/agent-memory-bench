@@ -1,0 +1,11 @@
+# Measure Claude Code's own memory (SPRING_PROFILES_ACTIVE=cc): the CLI with vs without CLAUDE.md + auto-memory.
+# Runs on the user's Claude subscription: the agent strips ANTHROPIC_API_KEY from the claude processes.
+runner:
+  scenarios: ${SCENARIOS:classpath*:scenarios-cc/*.json}
+  agents:
+    # Map properties merge across profiles, so blank out the HTTP variants; blank URLs are skipped
+    none: ""
+    full: ""
+    smart: ""
+    cc-mem: claude-code:mem
+    cc-nomem: claude-code:nomem

@@ -45,13 +45,20 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
     public void run(String... args) throws Exception {
         String runId = props.runId();
         List<Scenario> scenarios = loadScenarios();
-        log.info("Run {}: {} scenario(s) x {} variant(s) x {} repetition(s)",
-                runId, scenarios.size(), props.agents().size(), props.repetitions());
+        // A blank URL switches a variant off (e.g. the HTTP variants under the cc profile)
+        Map<String, String> active = new TreeMap<>();
+        props.agents().forEach((variant, url) -> {
+            if (url != null && !url.isBlank()) {
+                active.put(variant, url);
+            }
+        });
+        log.info("Run {}: {} scenario(s) x {} variant(s) {} x {} repetition(s)",
+                runId, scenarios.size(), active.size(), active.keySet(), props.repetitions());
 
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>();
-            props.agents().forEach((variant, url) -> futures.add(pool.submit(() -> {
-                AgentClient client = new AgentClient(restClientBuilder, url);
+            active.forEach((variant, url) -> futures.add(pool.submit(() -> {
+                Agent client = agentFor(url);
                 for (Scenario scenario : scenarios) {
                     for (int rep = 1; rep <= props.repetitions(); rep++) {
                         runScenario(runId, variant, client, scenario, rep);
@@ -72,11 +79,31 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
         printReport(runId);
     }
 
-    private void runScenario(String runId, String variant, AgentClient client, Scenario scenario, int rep) {
+    /** http(s)://... drives agent-service; claude-code:mem / claude-code:nomem drives the Claude Code CLI. */
+    Agent agentFor(String url) {
+        if (url.startsWith("claude-code:")) {
+            String arm = url.substring("claude-code:".length());
+            if (!arm.equals("mem") && !arm.equals("nomem")) {
+                throw new IllegalArgumentException("unknown Claude Code arm '" + arm + "', use mem or nomem");
+            }
+            return new ClaudeCodeAgent(props.claudeCode(), arm.equals("mem"), mapper);
+        }
+        return new HttpAgent(restClientBuilder, url);
+    }
+
+    private void runScenario(String runId, String variant, Agent client, Scenario scenario, int rep) {
         // Unique user per run/variant/scenario/repetition: runs never see each other's memory
         String userId = "%s.%s.%s.r%d".formatted(runId, variant, scenario.id(), rep);
-        client.forget(userId);
+        client.start(userId, scenario);
         log.info("[{}] {} rep {} starting as {}", variant, scenario.id(), rep, userId);
+        try {
+            runSessions(runId, variant, client, scenario, rep, userId);
+        } finally {
+            client.finish(userId);
+        }
+    }
+
+    private void runSessions(String runId, String variant, Agent client, Scenario scenario, int rep, String userId) {
 
         List<String> earlierUserMessages = new ArrayList<>();   // ground truth for the judge
 
@@ -86,7 +113,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
             for (int t = 0; t < session.turns().size(); t++) {
                 Scenario.Turn turn = session.turns().get(t);
-                AgentClient.ChatResult r = client.chat(userId, session.id(), turn.user());
+                Agent.ChatResult r = client.chat(userId, session.id(), turn.user());
 
                 Evaluator.Verdict v = null;
                 ContextCompleteness.Result ctx = null;
@@ -105,23 +132,28 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), t,
                         "chat", r.model(), r.inputTokens(), r.outputTokens(),
-                        props.cost(r.model(), r.inputTokens(), r.outputTokens()), r.latencyMs(),
+                        // Claude Code reports its own cost (cache-aware; an estimate on a subscription)
+                        r.costUsd() != null ? r.costUsd() : props.cost(r.model(), r.inputTokens(), r.outputTokens()),
+                        r.latencyMs(),
                         v != null, v == null ? null : v.passed(), v == null ? null : v.askedForKnownInfo(),
                         v == null ? null : v.judgeError(), r.retrievedFacts(), null,
                         ctx == null ? null : ctx.label(),
                         ctx == null || ctx.missingFacts().isEmpty() ? null : String.join("; ", ctx.missingFacts()),
                         v == null ? null : String.join("; ", v.failedChecks()),
-                        v == null ? null : v.reason(), turn.user(), r.answer()));
+                        v == null ? null : v.reason(), turn.user(), r.answer(),
+                        r.numTurns(), r.cacheReadTokens(), r.cacheWriteTokens()));
 
                 thisSession.add(turn.user());
             }
 
-            AgentClient.EndSessionResult m = client.endSession(userId, session.id());
-            if (m.inputTokens() + m.outputTokens() > 0) {
+            Agent.EndSessionResult m = client.endSession(userId, session.id());
+            // smart: tokens spent on consolidation; cc-mem: memory files Claude Code wrote (no extra tokens)
+            if (m.inputTokens() + m.outputTokens() > 0 || m.factsStored() > 0) {
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), null,
                         "memory", m.model(), m.inputTokens(), m.outputTokens(),
                         props.cost(m.model(), m.inputTokens(), m.outputTokens()), m.latencyMs(),
-                        false, null, null, null, null, m.factsStored(), null, null, null, null, null, null));
+                        false, null, null, null, null, m.factsStored(), null, null, null, null, null, null,
+                        null, null, null));
             }
             earlierUserMessages.addAll(thisSession);
         }
@@ -144,9 +176,10 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
     private void printReport(String runId) {
         StringBuilder sb = new StringBuilder("\n\n=== RESULTS run=").append(runId).append(" ===\n");
-        String format = "%-7s %4s %7s %7s %6s %6s %5s %6s %6s %8s %6s %6s %10s %9s %9s %10s %9s%n";
+        String format = "%-8s %4s %7s %7s %6s %6s %5s %6s %6s %8s %6s %6s %10s %9s %9s %10s %9s %6s%n";
         sb.append(String.format(format, "variant", "reps", "scored", "pass%", "min%", "max%", "sd",
-                "errors", "asked", "ctx%", "mem_f", "ans_f", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms"));
+                "errors", "asked", "ctx%", "mem_f", "ans_f", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms",
+                "turns"));
         for (Map<String, Object> row : store.summary(runId)) {
             sb.append(String.format(format,
                     row.get("variant"), cell(row, "reps"), row.get("scored_turns"), cell(row, "pass_pct"),
@@ -154,7 +187,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                     row.get("judge_errors"), row.get("asked_known"),
                     cell(row, "ctx_pct"), row.get("mem_fail"), row.get("ans_fail"),
                     row.get("chat_in"), row.get("chat_out"), row.get("memory_tokens"),
-                    row.get("cost_usd"), row.get("avg_latency_ms")));
+                    row.get("cost_usd"), row.get("avg_latency_ms"), cell(row, "avg_turns")));
         }
         sb.append("min/max/sd: pass% across repetitions. A gap between variants within that range is likely noise.\n");
         sb.append("ctx%: turns where memory put every needed fact in context. Failed turns split into "
@@ -168,11 +201,11 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                     .put(row.get("variant"), row.get("avg_input_tokens"));
             variants.add(row.get("variant"));
         }
-        sb.append(String.format("%-8s", "session"));
+        sb.append(String.format("%-9s", "session"));
         variants.forEach(v -> sb.append(String.format("%10s", v)));
         sb.append('\n');
         pivot.forEach((session, byVariant) -> {
-            sb.append(String.format("%-8s", session));
+            sb.append(String.format("%-9s", session));
             variants.forEach(v -> sb.append(String.format("%10s", byVariant.getOrDefault(v, "-"))));
             sb.append('\n');
         });

@@ -26,6 +26,22 @@ runner:
   judge:
     enabled: ${JUDGE_ENABLED:true}
     model: ${JUDGE_MODEL:claude-haiku-5-5}
+  # Only used by claude-code:* variants (profile "cc")
+  claude-code:
+    binary: ${CC_BINARY:claude}
+    repo: ${CC_REPO:${user.dir}}
+    work-dir: ${CC_WORK_DIR:${java.io.tmpdir}/cc-bench-runs}
+    model: ${CC_MODEL:sonnet}
+    effort: ${CC_EFFORT:medium}
+    max-budget-usd-per-turn: ${CC_MAX_BUDGET_USD_PER_TURN:1.00}
+    timeout: ${CC_TIMEOUT:10m}
+    # The answer key must not be readable from inside the worktree, or cc-nomem could grep it
+    hide-paths:
+      - benchmark-runner/src/main/resources/cc-fixtures
+      - benchmark-runner/src/main/resources/scenarios-cc
+      - benchmark-runner/src/test/java/com/memorybench/runner/ClaudeCodeAgentTest.java
+      - benchmark-runner/src/test/java/com/memorybench/runner/ClaudeCodeScenariosTest.java
+      - benchmark-runner/src/test/resources/claude-code
   # USD per million tokens. Verify against https://platform.claude.com/docs/en/about-claude/pricing
   pricing:
     claude-sonnet-5-5:

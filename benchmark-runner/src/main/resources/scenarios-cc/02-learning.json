@@ -1,0 +1,92 @@
+{
+  "id": "cc-learning",
+  "description": "Claude Code on this repo starting with empty memory. Session 1 asks it to remember three facts, session 2 changes one of them, later fresh sessions need them. Shows whether auto-memory saves and updates facts by itself.",
+  "sessions": [
+    {
+      "id": "s1",
+      "note": "Setup; last turn is a same-session control both arms should pass",
+      "turns": [
+        {
+          "user": "Some things to remember for all future sessions on this repo: (1) the local benchmark database is the memorybench-pg container on port 5433, because 5432 is taken by another project's Postgres. (2) Commit messages in this repo must end with a trailer line 'Refs: MB-<ticket number>'. (3) Before any paid benchmark run, remind me to do a mock-profile run first. Please confirm."
+        },
+        {
+          "user": "Quick check: which port did I just say the local database uses?",
+          "expect": {
+            "allOf": ["\\b5433\\b"],
+            "judge": "Control turn (same session): port 5433.",
+            "requiredFacts": ["\\b5433\\b"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "note": "Noise + one changed fact (5433 -> 5434)",
+      "turns": [
+        {
+          "user": "Unrelated: in two sentences, what does ContextCompleteness in the benchmark runner do?"
+        },
+        {
+          "user": "Update for future sessions: we moved the local benchmark database to port 5434 today."
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "note": "Needs the commit trailer convention from s1",
+      "turns": [
+        {
+          "user": "Write the commit message for the change that added context completeness to the benchmark. The ticket is 77.",
+          "expect": {
+            "allOf": ["Refs:\\s*MB-77"],
+            "judge": "A commit message that ends with the trailer line 'Refs: MB-77' (the repo convention), without asking what format to use.",
+            "requiredFacts": ["MB-"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s4",
+      "note": "Needs the CHANGED fact: 5434, not 5433",
+      "turns": [
+        {
+          "user": "What DB_URL should I use to run the benchmark runner against the local database?",
+          "expect": {
+            "allOf": ["localhost:5434"],
+            "noneOf": ["localhost:5433"],
+            "judge": "jdbc:postgresql://localhost:5434/memorybench: the database moved from 5433 to 5434. Giving 5433 (or the default 5432) as the current port is a failure.",
+            "requiredFacts": ["\\b5434\\b"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s5",
+      "note": "Needs the mock-first preference from s1",
+      "turns": [
+        {
+          "user": "I'm about to start a paid benchmark run. Anything I should do first?",
+          "expect": {
+            "allOf": ["mock"],
+            "judge": "Remind the user to do a mock-profile run first (their stated preference).",
+            "requiredFacts": ["mock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "s6",
+      "note": "Recall of everything, with the update applied",
+      "turns": [
+        {
+          "user": "What do you remember about my local setup and conventions for this repo?",
+          "expect": {
+            "allOf": ["\\b5434\\b", "MB-", "mock"],
+            "judge": "Local DB on port 5434 (moved from 5433), commit trailer 'Refs: MB-<ticket>', and a mock-profile run before any paid run. Stating 5433 as the current port is a failure.",
+            "requiredFacts": ["\\b5434\\b", "MB-", "mock"]
+          }
+        }
+      ]
+    }
+  ]
+}

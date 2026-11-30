@@ -150,6 +150,45 @@ Pass rates and costs mean nothing in this mode; code-shaped checks such as `org.
 export SPRING_PROFILES_ACTIVE=mock RUN_ID=mock-1
 ```
 
+## Measuring Claude Code's own memory
+
+The same runner can drive **Claude Code itself** (`claude -p --output-format json`) instead of the toy agents. It answers "what is my CLAUDE.md and auto-memory worth on a real project?". Two variants differ only in memory:
+
+| variant | memory |
+|---|---|
+| `cc-mem` | CLAUDE.md and auto-memory on. Auto-memory points at a per-run folder through `--settings {"autoMemoryDirectory": ...}`, so your real `~/.claude/projects/*/memory/` is never read or written. |
+| `cc-nomem` | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` |
+
+Both arms use the same plugins, hooks, model and effort. `--bare` isn't used, because it would also switch those off.
+
+**Isolation:**
+- Every scenario run works in its own `git worktree` of HEAD.
+- The paths in `runner.claude-code.hide-paths` are deleted from that worktree in both arms: the memory fixtures, the `scenarios-cc` files and their tests. Without that, `cc-nomem` could read the answer key.
+- Turns within a session use `--resume`. A new session is a new process, so only memory carries over.
+
+**Two scenarios** live in `scenarios-cc/`:
+- **Existing memory** (`memoryFixture: bench`): `cc-mem` starts with a prepared CLAUDE.md and memory folder from `cc-fixtures/bench/`. Each question is a fresh session.
+  - Facts that exist only in memory show a **correctness** difference.
+  - Facts the agent could dig out of the repo show an **efficiency** difference: `turns` (model round trips per answer), tokens and time.
+- **Learning:** both arms start empty. Session 1 asks Claude Code to remember three things, session 2 changes one, and later sessions need them. `facts_stored` on memory rows counts the memory files Claude Code wrote by itself.
+
+**How to read it:**
+- Claude Code loads CLAUDE.md and the `MEMORY.md` index up front, but reads topic files only when it decides to. Context completeness here therefore measures what memory *offered*, not what was read.
+- Every call carries Claude Code's own system prompt and tools, about 30k mostly cached tokens. Token differences between the arms are small next to that, and `turns` is the more telling efficiency number.
+
+**Running it:**
+- Billing:
+  - The claude processes run with `ANTHROPIC_API_KEY` removed, so they use your Claude login and subscription. Runs count against your plan's usage limits.
+  - `cost_usd` is the CLI's own estimate.
+  - Only the judge, a few cents of Haiku, uses the API key.
+- Command: `make cc-bench JAVA=<java 21+> LOCAL_DB_PORT=<port>`.
+- Cleanup: Claude Code keeps a transcript per worktree in `~/.claude/projects/`. `make cc-clean` removes those `cc-bench-*` folders.
+
+**Pointing it at another project:**
+1. Set `CC_REPO` to that repo.
+2. Write a fixture (`cc-fixtures/<name>/CLAUDE.md` + `memory/`) and a scenario with `"memoryFixture": "<name>"`.
+3. Add your fixture and scenario paths to `hide-paths` if they live inside that repo.
+
 ## Cost of one run
 
 2 scenarios × 3 variants × 1 repetition is 75 Sonnet calls plus about 65 cheap Haiku calls (54 judge calls and 13 memory extractions). That should come to around a dollar or less, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.

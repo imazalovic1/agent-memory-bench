@@ -47,7 +47,7 @@ class ScenarioPatternsTest {
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
         when(builder.build()).thenReturn(mock(ChatClient.class));
         Evaluator evaluator = new Evaluator(builder, mapper,
-                new RunnerProperties("t", Map.of(), "", 1, new RunnerProperties.Judge(false, "m"), Map.of()));
+                new RunnerProperties("t", Map.of(), "", 1, new RunnerProperties.Judge(false, "m"), Map.of(), null));
         return evaluator.evaluate(expect(scenarioId, questionFragment), "q", answer, List.of());
     }
 

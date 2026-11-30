@@ -22,7 +22,7 @@ class EvaluatorTest {
 
     private static RunnerProperties props(boolean judgeEnabled) {
         return new RunnerProperties("test", Map.of(), "", 1,
-                new RunnerProperties.Judge(judgeEnabled, "claude-haiku-5-5"), Map.of());
+                new RunnerProperties.Judge(judgeEnabled, "claude-haiku-5-5"), Map.of(), null);
     }
 
     private Evaluator evaluator(boolean judgeEnabled, ChatClient client) {

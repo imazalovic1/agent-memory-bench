@@ -1,0 +1,3 @@
+- [Local database](local-db.md) — which port and container the local benchmark Postgres uses, and why
+- [Run budget](run-budget.md) — the user's spending limit for paid benchmark runs
+- [Mock first](mock-first.md) — always do a mock-profile run before any paid run
