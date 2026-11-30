@@ -36,9 +36,13 @@ public record RunnerProperties(
      * @param timeout               a call that takes longer is killed
      * @param hidePaths             repo paths deleted from every worktree (both arms) so the agent can't read
      *                              the answer key: memory fixtures, scenarios, their tests
+     * @param allowedTools          pre-approved tool rules (both arms): read-only commands a user would approve,
+     *                              so the no-memory arm can investigate the machine instead of being refused
+     * @param disallowedTools       deny rules (both arms), e.g. credential files
      */
     public record ClaudeCode(String binary, String repo, String workDir, String model, String effort,
-                             double maxBudgetUsdPerTurn, java.time.Duration timeout, List<String> hidePaths) {
+                             double maxBudgetUsdPerTurn, java.time.Duration timeout, List<String> hidePaths,
+                             List<String> allowedTools, List<String> disallowedTools) {
     }
 
     public record Price(double inputPerMtok, double outputPerMtok) {

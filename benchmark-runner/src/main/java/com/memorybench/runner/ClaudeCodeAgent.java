@@ -208,6 +208,15 @@ class ClaudeCodeAgent implements Agent {
         if (resumeSessionId != null) {
             cmd.addAll(List.of("--resume", resumeSessionId));
         }
+        // Same rules in both arms, so only memory differs
+        if (props.allowedTools() != null && !props.allowedTools().isEmpty()) {
+            cmd.add("--allowedTools");
+            cmd.addAll(props.allowedTools());
+        }
+        if (props.disallowedTools() != null && !props.disallowedTools().isEmpty()) {
+            cmd.add("--disallowedTools");
+            cmd.addAll(props.disallowedTools());
+        }
         if (withMemory) {
             cmd.addAll(List.of("--settings", "{\"autoMemoryDirectory\":\"" + memoryDir + "\"}"));
         }

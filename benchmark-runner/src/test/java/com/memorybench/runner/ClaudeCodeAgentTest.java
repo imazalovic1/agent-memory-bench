@@ -22,7 +22,8 @@ class ClaudeCodeAgentTest {
 
     private static RunnerProperties.ClaudeCode props(List<String> hidePaths) {
         return new RunnerProperties.ClaudeCode("claude", "/repo", "/tmp/runs", "sonnet", "medium", 1.0,
-                Duration.ofMinutes(10), hidePaths);
+                Duration.ofMinutes(10), hidePaths, List.of("Bash(java -version)", "Bash(docker ps)"),
+                List.of("Read(~/.m2/settings.xml)"));
     }
 
     private ClaudeCodeAgent agent(boolean withMemory) {
@@ -51,6 +52,23 @@ class ClaudeCodeAgentTest {
         assertThat(nomem).doesNotContain("--settings");
         assertThat(nomem).containsSequence("--resume", "sess-1");
         assertThat(agent(true).command("hi", "sess-1", Path.of("/tmp/m"))).containsSequence("--resume", "sess-1");
+    }
+
+    @Test
+    void bothArmsGetTheSameToolRules() {
+        for (boolean withMemory : new boolean[]{true, false}) {
+            List<String> cmd = agent(withMemory).command("hi", null, Path.of("/tmp/m"));
+            assertThat(cmd).containsSequence("--allowedTools", "Bash(java -version)", "Bash(docker ps)");
+            assertThat(cmd).containsSequence("--disallowedTools", "Read(~/.m2/settings.xml)");
+        }
+    }
+
+    @Test
+    void noToolRulesMeansNoFlags() {
+        var bare = new RunnerProperties.ClaudeCode("claude", "/repo", "/tmp", "sonnet", "medium", 1.0,
+                Duration.ofMinutes(1), List.of(), List.of(), null);
+        List<String> cmd = new ClaudeCodeAgent(bare, false, mapper).command("hi", null, Path.of("/tmp/m"));
+        assertThat(cmd).doesNotContain("--allowedTools", "--disallowedTools");
     }
 
     // --- environment ---

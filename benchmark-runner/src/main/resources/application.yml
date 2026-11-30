@@ -42,6 +42,31 @@ runner:
       - benchmark-runner/src/test/java/com/memorybench/runner/ClaudeCodeAgentTest.java
       - benchmark-runner/src/test/java/com/memorybench/runner/ClaudeCodeScenariosTest.java
       - benchmark-runner/src/test/resources/claude-code
+    # Read-only commands a user would approve, pre-approved in both arms; anything else that would prompt is
+    # denied (--permission-prompts none). No cat/grep/head in Bash: they could reach credential files outside
+    # the repo, and Claude's own Read/Grep tools already cover the worktree.
+    allowed-tools:
+      - Bash(java -version)
+      - Bash(java --version)
+      - Bash(/usr/libexec/java_home)
+      - Bash(/usr/libexec/java_home *)
+      - Bash(mvn -v)
+      - Bash(mvn --version)
+      - Bash(docker ps)
+      - Bash(docker ps *)
+      - Bash(docker port *)
+      - Bash(brew list *)
+      - Bash(brew --prefix *)
+      - Bash(ls)
+      - Bash(ls *)
+      - Bash(find *)
+      - Bash(which *)
+      - Bash(echo *)
+      - Bash(git log *)
+      - Bash(git status)
+    disallowed-tools:
+      - Read(~/.m2/settings.xml)
+      - Read(//Users/*/.m2/settings.xml)
   # USD per million tokens. Verify against https://platform.claude.com/docs/en/about-claude/pricing
   pricing:
     claude-sonnet-5-5:
