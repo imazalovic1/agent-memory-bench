@@ -1,0 +1,20 @@
+server:
+  port: ${SERVER_PORT:8090}
+
+spring:
+  application:
+    name: dashboard
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/memorybench}
+    username: ${DB_USER:memorybench}
+    password: ${DB_PASSWORD:memorybench}
+    hikari:
+      # the dashboard must start even if Postgres comes up later
+      initialization-fail-timeout: -1
+
+dashboard:
+  # agents for the live chat; a blank URL hides that column
+  agents:
+    none: ${AGENT_NONE_URL:http://localhost:8081}
+    full: ${AGENT_FULL_URL:http://localhost:8082}
+    smart: ${AGENT_SMART_URL:http://localhost:8083}

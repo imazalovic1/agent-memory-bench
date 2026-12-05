@@ -21,6 +21,7 @@
     <modules>
         <module>agent-service</module>
         <module>benchmark-runner</module>
+        <module>dashboard</module>
     </modules>
 
     <properties>

@@ -29,18 +29,23 @@ Every call is one row in `bench_event` (Postgres):
   - `ans_f`: the facts were there and the answer was still wrong, so the model or the prompt failed
 
   The method follows Zep's [testing guide](https://www.getzep.com/ai-agents/how-to-test-agent-memory/), which makes completeness the primary metric because "if the right facts weren't retrieved, no prompt engineering will save the answer".
+- **Stale facts:** a turn that follows a changed fact also lists `staleFacts`, one regex per superseded value. A pattern matches an entry that states the old value as current ("migrations use Flyway"), not one that records the change ("switched from Flyway to Liquibase"). If every required fact is in context and a stale one is too, the turn is `CONFLICTED` instead of `COMPLETE`. The `stale` column counts turns whose context carried a stale fact, and `stale_f` counts failed turns where that was the only problem. `full` is always `CONFLICTED` on these turns, because the original statement stays in its history and the model has to resolve it by recency.
+- **Write stage vs read stage:** a missing fact can mean memory never stored it or stored it and didn't retrieve it. Label Studio's [evaluation guide](https://labelstud.io/learning-center/how-to-evaluate-agent-memory/) points out that most evals only test the read side. Two checks cover the write side, for variants with a store to inspect (`smart`: the pgvector facts; `cc-mem`: CLAUDE.md and the memory files):
+  - On every scored turn the runner also checks `requiredFacts` against the whole store plus this session's messages. `mem_f` then splits into `write_f` (the fact was never stored) and `read_f` (it was stored, retrieval didn't pick it).
+  - A session can carry `expectMemory` with `contains` and `absent` regexes, checked against the store after the session ends. `absent` catches stale values that survived consolidation and small talk that should not have been kept. `wr_chk` shows passed/total.
+  - `none` and `full` have no store to inspect, so their columns show `-`.
 - **"Asked for known info":** the judge flags answers where the agent asked for something the user had already told it
-- **Spread:** pass% is also computed per repetition. `min%` / `max%` / `sd` show how much it moves between runs (`sd` is `-` with one repetition). With 18 scored turns per repetition, one turn is about 5.6 points, so a difference between variants smaller than the spread is probably noise.
+- **Spread:** pass% is also computed per repetition. `min%` / `max%` / `sd` show how much it moves between runs (`sd` is `-` with one repetition). With 20 scored turns per repetition, one turn is 5 points, so a difference between variants smaller than the spread is probably noise.
 - **Judge errors:** the judge is retried once. If it still fails, a turn whose regex checks passed gets `passed = NULL` and `judge_error = true`. It is left out of `pass%` instead of counting as a failure, and is shown in the `errors` column. A turn that already failed its regex checks still fails.
 - **Retrieved facts:** how many long-term facts `smart` injected (`retrieved_facts`, chat rows). Memory rows record how many facts were kept after consolidation in `facts_stored`.
 
 The run ends with a table like this one (the numbers are illustrative only):
 
 ```
-variant reps  scored   pass%   min%   max%    sd errors  asked     ctx%  mem_f  ans_f    chat_in  chat_out   mem_tok   cost_usd    avg_ms
-full       3      54    87.0   83.3   94.4   5.8      0      0    100.0      0      7    359853    110265         0     1.8225     10323
-none       3      54    16.7   11.1   22.2   5.6      0     45     11.1     45      0     37452     71643         0     0.7914      7216
-smart      3      54    57.4   50.0   66.7   8.5      0     12     61.1     17      6     54306     90918    126144     1.0458      8570
+variant reps  scored   pass%   min%   max%    sd errors  asked   ctx%  stale  mem_f write_f read_f stale_f  ans_f  wr_chk    chat_in  chat_out   mem_tok   cost_usd    avg_ms
+full       3      60    86.7   80.0   95.0   7.6      0      0  100.0     15      0       -      -       2      6       -     401220    122304         0     2.0310     10410
+none       3      60    16.7   10.0   20.0   5.8      0     48   10.0      0     50       -      -       0      0       -      41810     79502         0     0.8790      7240
+smart      3      60    58.3   50.0   65.0   7.6      0     12   63.3      4     19       7     12       3      3   11/15      60120    101030    140220     1.1620      8610
 
 Avg input tokens per request, by session:
 session        full      none     smart
@@ -53,12 +58,14 @@ session        full      none     smart
 
 `benchmark-runner/src/main/resources/scenarios/*.json`. Each file is one simulated user across several sessions:
 
-- **dev-assistant** (7 sessions, 10 scored turns): stack and conventions in session 1, then noise plus a **changed decision** (Flyway → Liquibase) in session 2. After that come code tasks, a fact mentioned only once (the Europe/Zagreb timezone) and recall questions, including a Lombok trap. This tests whether memory **updates** facts and doesn't just pile them up.
-- **api-integration** (6 sessions, 8 scored turns): partner API constraints spread over two sessions that later have to be combined in code. Authentication and 429 handling are asked for without naming the method.
+- **dev-assistant** (7 sessions, 11 scored turns): stack and conventions in session 1, then noise plus a **changed decision** (Flyway → Liquibase) in session 2. After that come code tasks, a fact mentioned only once (the Europe/Zagreb timezone) and recall questions, including a Lombok trap. This tests whether memory **updates** facts and doesn't just pile them up. The last question asks what the team used *before* Liquibase. `smart`'s extraction prompt replaces a contradicted fact, so it may lose that history. If it does, that's a finding about the design, not a bug.
+- **api-integration** (6 sessions, 9 scored turns): partner API constraints spread over two sessions that later have to be combined in code. Authentication and 429 handling are asked for without naming the method. In session 5 the partner **lowers the rate limit** from 10 to 5 req/s, and session 6 needs the new value, both in a recall list and in rate-limiter code.
 
 Each scenario starts with a **control turn** in session 1 that asks about something said moments earlier. Every variant, including `none`, should pass it. If a variant fails a control turn, something is wrong with the setup, not with memory.
 
-18 scored turns per repetition means one turn is about 5.6 points of pass%. `ScenarioPatternsTest.scoredTurnCounts` pins the counts.
+20 scored turns per repetition means one turn is 5 points of pass%. `ScenarioPatternsTest.scoredTurnCounts` pins the counts.
+
+Sessions can end with `expectMemory` (see "Write stage vs read stage"). `ScenarioPatternsTest` checks that every `contains` pattern was said by the user by then, that every `staleFacts` pattern fires on the full history, and that it doesn't fire on the message announcing the change.
 
 Turns without `expect` only feed information and are not scored. Adding a scenario means dropping in a new JSON file.
 
@@ -150,6 +157,22 @@ Pass rates and costs mean nothing in this mode; code-shaped checks such as `org.
 export SPRING_PROFILES_ACTIVE=mock RUN_ID=mock-1
 ```
 
+## Dashboard (demo UI)
+
+A local web UI on http://localhost:8090 with three views:
+- **Results:** for any run in `bench_event`, the token-growth chart, a scorecard and why turns failed (never stored, not retrieved, stale value, answer wrong).
+- **Turn by turn:** every scored turn per variant, with the answer, missing and stale facts, failed checks, the judge's reason and the write checks before it.
+- **Live chat:** one message goes to `none`, `full` and `smart` side by side, with tokens per answer, retrieved facts and smart's long-term facts after each "End session". A built-in demo script walks through intro → decision change → recall.
+
+```bash
+mvn package -DskipTests                       # builds agent-service, runner and dashboard
+make agents-local LOCAL_DB_PORT=5432          # MODE=mock (free, default) or MODE=real (needs ANTHROPIC_API_KEY)
+make dashboard LOCAL_DB_PORT=5432             # then open http://localhost:8090
+make agents-stop
+```
+
+The dashboard gives each agent its own user ID (`<user>.<variant>`). The agents share one Postgres, and `none` and `smart` both key history as `userId:sessionId`, so one shared ID would let them read each other's conversation. The runner avoids this the same way.
+
 ## Measuring Claude Code's own memory
 
 The same runner can drive **Claude Code itself** (`claude -p --output-format json`) instead of the toy agents. It answers "what is my CLAUDE.md and auto-memory worth on a real project?". Two variants differ only in memory:
@@ -191,7 +214,7 @@ Both arms use the same plugins, hooks, model and effort. `--bare` isn't used, be
 
 ## Cost of one run
 
-2 scenarios × 3 variants × 1 repetition is 75 Sonnet calls plus about 65 cheap Haiku calls (54 judge calls and 13 memory extractions). That should come to around a dollar or less, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.
+2 scenarios × 3 variants × 1 repetition is 87 Sonnet calls plus about 73 cheap Haiku calls (60 judge calls and 13 memory extractions). That should come to around a dollar or less, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.
 
 ## Honest caveats
 

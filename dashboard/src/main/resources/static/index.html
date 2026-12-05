@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent memory bench</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="viz-root">
+  <header class="bar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18 L9 12 L13 15 L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="20" cy="6" r="2" fill="currentColor"/></svg>
+      <span>Agent memory bench</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" id="tab-results" aria-controls="view-results" aria-selected="true">Results</button>
+      <button role="tab" id="tab-turns" aria-controls="view-turns" aria-selected="false">Turn by turn</button>
+      <button role="tab" id="tab-chat" aria-controls="view-chat" aria-selected="false">Live chat</button>
+    </nav>
+    <label class="run-pick">
+      <span>Run</span>
+      <select id="run"></select>
+    </label>
+  </header>
+
+  <main>
+    <!-- Results -->
+    <section id="view-results" role="tabpanel" aria-labelledby="tab-results">
+      <div class="lede">
+        <h1>Does memory make the agent better, and what does it cost?</h1>
+        <p id="verdict" class="verdict"></p>
+      </div>
+
+      <figure class="panel chart-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Input tokens per request, by session</h2>
+            <p class="sub">Each request carries what memory gives the model. Full history grows with every session; retrieved facts should stay flat.</p>
+          </div>
+          <div class="controls">
+            <select id="token-scenario" aria-label="Scenario"></select>
+            <button class="ghost" id="token-table-toggle" aria-pressed="false">Show table</button>
+          </div>
+        </div>
+        <div id="token-chart" class="chart" role="img" aria-label="Line chart of average input tokens per request by session for each variant"></div>
+        <div id="token-legend" class="legend"></div>
+        <div id="token-table" class="table-wrap" hidden></div>
+      </figure>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Scorecard</h2>
+            <p class="sub" id="score-sub"></p>
+          </div>
+        </div>
+        <div id="scorecard" class="table-wrap"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Why turns failed</h2>
+            <p class="sub">Each scored turn, split by what memory put in front of the model. Grey is passed.</p>
+          </div>
+        </div>
+        <div id="failures"></div>
+        <div id="failure-legend" class="legend"></div>
+        <dl class="glossary">
+          <div><dt>Never stored</dt><dd>The needed fact wasn't in the agent's long-term store.</dd></div>
+          <div><dt>Not retrieved</dt><dd>It was stored, but retrieval didn't pick it for this turn.</dd></div>
+          <div><dt>Missing from context</dt><dd>A needed fact was absent; the variant has no store to tell why.</dd></div>
+          <div><dt>Stale value too</dt><dd>Every fact was there, plus an old value the user had changed.</dd></div>
+          <div><dt>Answer wrong</dt><dd>Clean, complete context and the answer still failed.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- Turns -->
+    <section id="view-turns" role="tabpanel" aria-labelledby="tab-turns" hidden>
+      <div class="turns-layout">
+        <div class="panel turns-list">
+          <div class="panel-head">
+            <div>
+              <h2>Scored turns</h2>
+              <p class="sub">Pick a turn to see each variant's answer and what memory gave it.</p>
+            </div>
+            <div class="controls">
+              <select id="turn-scenario" aria-label="Scenario"></select>
+              <select id="turn-rep" aria-label="Repetition"></select>
+            </div>
+          </div>
+          <div id="turn-matrix" class="table-wrap"></div>
+        </div>
+        <aside class="panel turn-detail" id="turn-detail" aria-live="polite">
+          <p class="empty">Select a turn on the left.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Live chat -->
+    <section id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+      <div class="chat-bar">
+        <div class="chat-state">
+          <span id="chat-session" class="session-pill">Session 1</span>
+          <span class="sub">User <code id="chat-user"></code></span>
+        </div>
+        <div class="chat-actions">
+          <button id="end-session" title="Ends the session on all agents. Smart memory extracts facts now.">End session</button>
+          <button id="reset-user" class="ghost" title="Start over as a new user with empty memory">New user</button>
+        </div>
+      </div>
+      <div class="script">
+        <span class="sub">Demo script</span>
+        <div id="script-steps" class="steps"></div>
+      </div>
+      <div id="chat-columns" class="chat-columns"></div>
+      <form id="composer" class="composer">
+        <label for="message" class="sr-only">Message to all agents</label>
+        <textarea id="message" rows="2" placeholder="Message all agents at once"></textarea>
+        <button type="submit" id="send" class="primary">Send to all</button>
+      </form>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" role="status" hidden></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

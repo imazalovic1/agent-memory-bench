@@ -4,7 +4,8 @@ RUN_ID    ?= $(shell date +%Y%m%d-%H%M)
 DB_USER   ?= memorybench
 DB_PASSWORD ?= memorybench
 
-.PHONY: cluster build load secret deploy status bench logs results facts port-forward clean cc-bench cc-clean
+.PHONY: cluster build load secret deploy status bench logs results facts port-forward clean cc-bench cc-clean \
+        agents-local agents-stop dashboard
 
 # Claude Code memory benchmark (runs locally, not in Kubernetes)
 JAVA          ?= java
@@ -74,6 +75,36 @@ cc-bench:           ## Claude Code with vs without its memory, on your subscript
 	SPRING_PROFILES_ACTIVE=cc RUN_ID=cc-$(RUN_ID) \
 	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
 	$(JAVA) -jar benchmark-runner/target/benchmark-runner-*.jar
+
+# Demo UI, runs locally. MODE=mock answers for free; MODE=real calls Claude and needs ANTHROPIC_API_KEY.
+MODE      ?= mock
+AGENT_JAR := agent-service/target/agent-service-0.1.0-SNAPSHOT.jar
+LOGS      ?= /tmp/memorybench
+
+agents-local:       ## Start none/full/smart on :8081-8083 against the local DB (MODE=mock|real)
+	@mkdir -p $(LOGS)
+	@test -f $(AGENT_JAR) || (echo "build first: mvn -pl agent-service -am package -DskipTests" && exit 1)
+	@test "$(MODE)" = mock || test -n "$$ANTHROPIC_API_KEY" || (echo "MODE=real needs ANTHROPIC_API_KEY" && exit 1)
+	@for m in smart:8083 full:8082 none:8081; do \
+	  mode=$${m%%:*}; port=$${m##*:}; \
+	  SPRING_PROFILES_ACTIVE=$(if $(filter mock,$(MODE)),mock,default) MEMORY_MODE=$$mode SERVER_PORT=$$port \
+	  DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
+	  nohup $(JAVA) -jar $(AGENT_JAR) > $(LOGS)/agent-$$mode.log 2>&1 & echo $$! > $(LOGS)/agent-$$mode.pid; \
+	  echo "starting $$mode on :$$port ($(MODE))"; \
+	  curl -s -f --retry 60 --retry-connrefused --retry-all-errors --retry-delay 2 \
+	    localhost:$$port/actuator/health/readiness > /dev/null \
+	    && echo "  $$mode ready" || (echo "  $$mode failed, see $(LOGS)/agent-$$mode.log" && exit 1); \
+	done
+
+agents-stop:        ## Stop the agents started by agents-local
+	@for m in smart full none; do \
+	  test -f $(LOGS)/agent-$$m.pid && kill $$(cat $(LOGS)/agent-$$m.pid) 2>/dev/null; \
+	  : > $(LOGS)/agent-$$m.pid; \
+	done; echo stopped
+
+dashboard:          ## Results + live chat UI on http://localhost:8090 (reads the local DB)
+	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
+	$(JAVA) -jar dashboard/target/dashboard-0.1.0-SNAPSHOT.jar
 
 cc-clean:           ## Delete the transcripts Claude Code kept for benchmark worktrees (~/.claude/projects/*cc-bench-*)
 	rm -rf $(HOME)/.claude/projects/*cc-bench-*

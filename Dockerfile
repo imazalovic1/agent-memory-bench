@@ -8,10 +8,12 @@ WORKDIR /src
 COPY pom.xml .
 COPY agent-service/pom.xml agent-service/
 COPY benchmark-runner/pom.xml benchmark-runner/
+COPY dashboard/pom.xml dashboard/
 # Cache dependencies in their own layer
 RUN mvn -q -B -pl ${MODULE} -am dependency:go-offline
 COPY agent-service/src agent-service/src
 COPY benchmark-runner/src benchmark-runner/src
+COPY dashboard/src dashboard/src
 RUN mvn -q -B -pl ${MODULE} -am -DskipTests package \
  && cp ${MODULE}/target/${MODULE}-*.jar /src/app.jar
 
