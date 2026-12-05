@@ -180,6 +180,18 @@ td.variant .swatch { margin-right: 8px; vertical-align: -1px; }
 .glossary dt { font-weight: 600; }
 .glossary dd { margin: 0; color: var(--text-secondary); }
 
+/* Categories and settings */
+.cat-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.cat-cell .n { color: var(--text-secondary); font-size: 0.78rem; }
+.settings summary { cursor: pointer; display: flex; align-items: baseline; gap: 12px; list-style: none; }
+.settings summary::-webkit-details-marker { display: none; }
+.settings summary h2::before { content: "\25B8"; display: inline-block; width: 1em; color: var(--text-secondary); }
+.settings[open] summary h2::before { content: "\25BE"; }
+.settings dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 14px 0 0; font-size: 0.85rem; }
+.settings dt { color: var(--text-secondary); }
+.settings dd { margin: 0; font-family: var(--mono); font-size: 0.8rem; word-break: break-all; }
+.settings pre { font-family: var(--mono); font-size: 0.78rem; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 12px; overflow: auto; max-height: 360px; margin: 12px 0 0; }
+
 /* Turns */
 .turns-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .turn-detail { position: sticky; top: 76px; max-height: calc(100vh - 100px); overflow: auto; }

@@ -98,7 +98,8 @@ class AgentService {
                 usage.output(),
                 latencyMs,
                 facts.size(),
-                memoryContext);
+                memoryContext,
+                facts);
     }
 
     Dtos.EndSessionResult endSession(Dtos.EndSessionRequest req) {

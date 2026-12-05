@@ -44,6 +44,22 @@ class HttpAgent implements Agent {
     record FactsView(String userId, String mode, List<String> facts) {
     }
 
+    /** The agent's own settings (/api/info), with the system prompt replaced by its hash. */
+    @Override
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> describe() {
+        try {
+            Map<String, Object> info = new java.util.TreeMap<>(http.get().uri("/api/info").retrieve().body(Map.class));
+            Object prompt = info.remove("systemPrompt");
+            if (prompt != null) {
+                info.put("systemPromptSha256", RunConfig.sha256(prompt.toString()));
+            }
+            return info;
+        } catch (Exception e) {
+            return Map.of("error", String.valueOf(e.getMessage()));
+        }
+    }
+
     /** Only smart keeps a long-term fact store; full's "store" is raw history and none has none. */
     @Override
     public List<String> storedFacts(String userId) {

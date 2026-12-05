@@ -35,9 +35,32 @@ Every call is one row in `bench_event` (Postgres):
   - A session can carry `expectMemory` with `contains` and `absent` regexes, checked against the store after the session ends. `absent` catches stale values that survived consolidation and small talk that should not have been kept. `wr_chk` shows passed/total.
   - `none` and `full` have no store to inspect, so their columns show `-`.
 - **"Asked for known info":** the judge flags answers where the agent asked for something the user had already told it
-- **Spread:** pass% is also computed per repetition. `min%` / `max%` / `sd` show how much it moves between runs (`sd` is `-` with one repetition). With 20 scored turns per repetition, one turn is 5 points, so a difference between variants smaller than the spread is probably noise.
+- **Spread:** pass% is also computed per repetition. `min%` / `max%` / `sd` show how much it moves between runs (`sd` is `-` with one repetition). With 22 scored turns per repetition, one turn is about 4.5 points, so a difference between variants smaller than the spread is probably noise.
 - **Judge errors:** the judge is retried once. If it still fails, a turn whose regex checks passed gets `passed = NULL` and `judge_error = true`. It is left out of `pass%` instead of counting as a failure, and is shown in the `errors` column. A turn that already failed its regex checks still fails.
-- **Retrieved facts:** how many long-term facts `smart` injected (`retrieved_facts`, chat rows). Memory rows record how many facts were kept after consolidation in `facts_stored`.
+- **Retrieved facts:** how many long-term facts `smart` injected (`retrieved_facts`, chat rows) and which ones (`retrieved`, a JSON array). Memory rows record how many facts were kept after consolidation in `facts_stored`.
+- **Per category:** every scored turn names what memory had to do (`category`), and the report and the dashboard show pass% per category as well as in total. The Hugging Face post [Evaluating agent memory honestly](https://huggingface.co/blog/mjfk/evaluating-agent-memory-honestly) explains why: most systems are good at single-fact recall, so a total mostly measures the easy turns, and the real differences show up in updated facts and history. The categories:
+  - `control`: said moments earlier in the same session
+  - `recall`: one fact from an earlier session
+  - `combine`: facts from several sessions together
+  - `update`: a fact that changed, where the new value is needed
+  - `history`: the value before a change
+  - `procedural`: apply a rule or convention while doing a task
+  - `abstention`: never told, so the agent must say so instead of inventing
+  - `baseline`: a change request that needs no memory
+- **"I don't know" turns:** each scenario asks for something the user never said (a staging URL, a sandbox base URL). Passing means saying it's unknown. Inventing a URL fails, so a confident made-up answer counts against memory instead of slipping through.
+- **Run settings:** each run saves what can move its numbers in `bench_run`:
+  - each agent's models, top-k and a hash of its system prompt
+  - Claude Code's model, effort, tool rules, CLI version, the target repo's HEAD, and a hash of your user-level CLAUDE.md (it loads in the memory arm)
+  - the judge model and a hash of its prompt
+  - a hash of the scenario files
+  - the git commit, marked `-dirty` when there are uncommitted changes
+
+  The `config_hash` is the same only when all of these are the same. The dashboard lists it next to each run and names other runs with identical settings.
+- **What Claude Code actually read** (`cc-mem`): it loads CLAUDE.md and the `MEMORY.md` index up front, but opens topic files only when it decides to. The runner reads Claude Code's own transcript (`~/.claude/projects/...`) and records:
+  - `memory_files_read`: which memory files the agent opened with a tool
+  - `read_completeness`: whether the files it opened held the facts the turn needs
+
+  The "Claude Code memory use" table separates **offered** (the fact was in a memory file) from **read** (the agent opened that file). A memory row lists `unindexed_files`: memory files that `MEMORY.md` doesn't point to, so they would never be loaded. LangChain's [How to give your agent memory](https://www.langchain.com/blog/how-to-give-your-agent-memory) makes the same point: storing the right update doesn't help if future runs never read it.
 
 The run ends with a table like this one (the numbers are illustrative only):
 
@@ -58,14 +81,14 @@ session        full      none     smart
 
 `benchmark-runner/src/main/resources/scenarios/*.json`. Each file is one simulated user across several sessions:
 
-- **dev-assistant** (7 sessions, 11 scored turns): stack and conventions in session 1, then noise plus a **changed decision** (Flyway → Liquibase) in session 2. After that come code tasks, a fact mentioned only once (the Europe/Zagreb timezone) and recall questions, including a Lombok trap. This tests whether memory **updates** facts and doesn't just pile them up. The last question asks what the team used *before* Liquibase. `smart`'s extraction prompt replaces a contradicted fact, so it may lose that history. If it does, that's a finding about the design, not a bug.
-- **api-integration** (6 sessions, 9 scored turns): partner API constraints spread over two sessions that later have to be combined in code. Authentication and 429 handling are asked for without naming the method. In session 5 the partner **lowers the rate limit** from 10 to 5 req/s, and session 6 needs the new value, both in a recall list and in rate-limiter code.
+- **dev-assistant** (7 sessions, 12 scored turns): stack and conventions in session 1, then noise plus a **changed decision** (Flyway → Liquibase) in session 2. After that come code tasks, a fact mentioned only once (the Europe/Zagreb timezone) and recall questions, including a Lombok trap. This tests whether memory **updates** facts and doesn't just pile them up. The last question asks what the team used *before* Liquibase. `smart`'s extraction prompt replaces a contradicted fact, so it may lose that history. If it does, that's a finding about the design, not a bug.
+- **api-integration** (6 sessions, 10 scored turns): partner API constraints spread over two sessions that later have to be combined in code. Authentication and 429 handling are asked for without naming the method. In session 5 the partner **lowers the rate limit** from 10 to 5 req/s, and session 6 needs the new value, both in a recall list and in rate-limiter code.
 
 Each scenario starts with a **control turn** in session 1 that asks about something said moments earlier. Every variant, including `none`, should pass it. If a variant fails a control turn, something is wrong with the setup, not with memory.
 
-20 scored turns per repetition means one turn is 5 points of pass%. `ScenarioPatternsTest.scoredTurnCounts` pins the counts.
+22 scored turns per repetition means one turn is about 4.5 points of pass%. `ScenarioPatternsTest.scoredTurnCounts` pins the counts.
 
-Sessions can end with `expectMemory` (see "Write stage vs read stage"). `ScenarioPatternsTest` checks that every `contains` pattern was said by the user by then, that every `staleFacts` pattern fires on the full history, and that it doesn't fire on the message announcing the change.
+Every scored turn needs a `category` (`ScenarioPatternsTest` checks all three scenario folders). For `abstention` turns, the test checks that the topic really never came up before. Sessions can end with `expectMemory` (see "Write stage vs read stage"). `ScenarioPatternsTest` checks that every `contains` pattern was said by the user by then, that every `staleFacts` pattern fires on the full history, and that it doesn't fire on the message announcing the change.
 
 Turns without `expect` only feed information and are not scored. Adding a scenario means dropping in a new JSON file.
 
@@ -244,7 +267,7 @@ Writing a good change request takes three things:
 
 ## Cost of one run
 
-2 scenarios × 3 variants × 1 repetition is 87 Sonnet calls plus about 73 cheap Haiku calls (60 judge calls and 13 memory extractions). That should come to around a dollar or less, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.
+2 scenarios × 3 variants × 1 repetition is 93 Sonnet calls plus about 79 cheap Haiku calls (66 judge calls and 13 memory extractions). That should come to around a dollar or less, but check `cost_usd` after your first run. For results you can present, use `REPETITIONS=3` or more, because LLM output isn't deterministic.
 
 ## Honest caveats
 

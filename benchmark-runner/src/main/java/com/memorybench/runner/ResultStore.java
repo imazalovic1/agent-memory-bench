@@ -22,7 +22,9 @@ class ResultStore {
                  String writeCheck, String writeCheckFailures,
                  String failedChecks, String judgeReason, String question, String answer,
                  Integer numTurns, Integer cacheReadTokens, Integer cacheWriteTokens,
-                 Boolean verifyPassed, String verifyOutput, Long verifyMs) {
+                 Boolean verifyPassed, String verifyOutput, Long verifyMs,
+                 String category, String retrieved, String memoryFilesRead, String readCompleteness,
+                 String unindexedFiles) {
     }
 
     private final JdbcTemplate jdbc;
@@ -60,6 +62,11 @@ class ResultStore {
                     verify_passed   BOOLEAN,                -- change requests: did every check pass
                     verify_output   TEXT,                   -- tail of each check's output
                     verify_ms       BIGINT,
+                    category        TEXT,                   -- scored rows: recall | update | history | combine | ...
+                    retrieved       TEXT,                   -- smart: JSON array of the facts retrieved this turn
+                    memory_files_read TEXT,                 -- cc-mem: memory topic files opened this session
+                    read_completeness TEXT,                 -- cc-mem: requiredFacts vs what the agent actually read
+                    unindexed_files TEXT,                   -- cc-mem memory rows: files MEMORY.md doesn't point to
                     num_turns       INT,                    -- Claude Code: model round trips in this answer
                     cache_read_tokens  INT,                 -- Claude Code: part of input_tokens read from cache
                     cache_write_tokens INT,                 -- Claude Code: part of input_tokens written to cache
@@ -84,6 +91,20 @@ class ResultStore {
         jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS verify_passed BOOLEAN");
         jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS verify_output TEXT");
         jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS verify_ms BIGINT");
+        for (String column : List.of("category TEXT", "retrieved TEXT", "memory_files_read TEXT",
+                "read_completeness TEXT", "unindexed_files TEXT")) {
+            jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS " + column);
+        }
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS bench_run (
+                    run_id              TEXT PRIMARY KEY,
+                    started_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    config_hash         TEXT NOT NULL,   -- equal hashes = equal settings (models, top-k, judge, scenarios, code)
+                    git_sha             TEXT,
+                    scenarios_sha256    TEXT,
+                    judge_prompt_sha256 TEXT,
+                    config              JSONB NOT NULL
+                )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS bench_event_run_idx ON bench_event (run_id, variant)");
     }
 
@@ -94,15 +115,59 @@ class ResultStore {
                             scored, passed, asked_known, judge_error, retrieved_facts, facts_stored,
                             context_completeness, missing_facts, stale_facts, stored_completeness,
                             write_check, write_check_failures, failed_checks, judge_reason, question, answer,
-                            num_turns, cache_read_tokens, cache_write_tokens, verify_passed, verify_output, verify_ms)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            num_turns, cache_read_tokens, cache_write_tokens, verify_passed, verify_output, verify_ms,
+                            category, retrieved, memory_files_read, read_completeness, unindexed_files)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 e.runId(), e.variant(), e.scenario(), e.repetition(), e.sessionIdx(), e.sessionId(),
                 e.turnIdx(), e.eventType(), e.model(), e.inputTokens(), e.outputTokens(), e.costUsd(),
                 e.latencyMs(), e.scored(), e.passed(), e.askedKnown(), e.judgeError(), e.retrievedFacts(),
                 e.factsStored(), e.contextCompleteness(), e.missingFacts(), e.staleFacts(), e.storedCompleteness(),
                 e.writeCheck(), e.writeCheckFailures(), e.failedChecks(), e.judgeReason(),
                 e.question(), e.answer(), e.numTurns(), e.cacheReadTokens(), e.cacheWriteTokens(),
-                e.verifyPassed(), e.verifyOutput(), e.verifyMs());
+                e.verifyPassed(), e.verifyOutput(), e.verifyMs(),
+                e.category(), e.retrieved(), e.memoryFilesRead(), e.readCompleteness(), e.unindexedFiles());
+    }
+
+    void saveRun(String runId, RunConfig.Snapshot s) {
+        jdbc.update("""
+                        INSERT INTO bench_run (run_id, config_hash, git_sha, scenarios_sha256, judge_prompt_sha256, config)
+                        VALUES (?, ?, ?, ?, ?, ?::jsonb)
+                        ON CONFLICT (run_id) DO UPDATE SET config_hash = EXCLUDED.config_hash,
+                            git_sha = EXCLUDED.git_sha, scenarios_sha256 = EXCLUDED.scenarios_sha256,
+                            judge_prompt_sha256 = EXCLUDED.judge_prompt_sha256, config = EXCLUDED.config""",
+                runId, s.configHash(), s.gitSha(), s.scenariosSha256(), s.judgePromptSha256(), s.json());
+    }
+
+    /** Pass rate per category and variant: aggregates hide where memory systems differ (updates, history...). */
+    List<Map<String, Object>> byCategory(String runId) {
+        return jdbc.queryForList("""
+                SELECT coalesce(category, 'uncategorized') AS category, variant,
+                       count(*) FILTER (WHERE passed IS NOT NULL)                         AS judged,
+                       count(*) FILTER (WHERE passed)                                     AS passed,
+                       round(100.0 * count(*) FILTER (WHERE passed)
+                             / NULLIF(count(*) FILTER (WHERE passed IS NOT NULL), 0), 1)  AS pass_pct
+                FROM bench_event
+                WHERE run_id = ? AND scored
+                GROUP BY coalesce(category, 'uncategorized'), variant
+                ORDER BY 1, 2""", runId);
+    }
+
+    /** Claude Code memory use: offered vs actually read, and memory files the index doesn't point to. */
+    List<Map<String, Object>> memoryUse(String runId) {
+        return jdbc.queryForList("""
+                SELECT variant,
+                       count(*) FILTER (WHERE scored AND read_completeness IS NOT NULL)      AS measured,
+                       count(*) FILTER (WHERE scored AND context_completeness IN ('COMPLETE', 'CONFLICTED')) AS offered,
+                       count(*) FILTER (WHERE scored AND read_completeness = 'COMPLETE')     AS read_all,
+                       count(*) FILTER (WHERE scored AND context_completeness IN ('COMPLETE', 'CONFLICTED')
+                                        AND read_completeness IS NOT NULL AND read_completeness <> 'COMPLETE') AS offered_not_read,
+                       count(*) FILTER (WHERE event_type = 'memory' AND unindexed_files IS NOT NULL) AS unindexed_sessions
+                FROM bench_event
+                WHERE run_id = ?
+                GROUP BY variant
+                HAVING count(*) FILTER (WHERE read_completeness IS NOT NULL) > 0
+                    OR count(*) FILTER (WHERE unindexed_files IS NOT NULL) > 0
+                ORDER BY variant""", runId);
     }
 
     /**

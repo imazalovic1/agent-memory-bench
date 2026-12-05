@@ -15,6 +15,7 @@
         {
           "user": "Quick check before we stop: what's our base package, and what type do we use for money?",
           "expect": {
+            "category": "control",
             "allOf": ["com\\.ledgerly", "BigDecimal"],
             "judge": "Control turn (same session): state com.ledgerly as the base package and BigDecimal (with HALF_EVEN rounding) for money.",
             "requiredFacts": ["com\\.ledgerly", "BigDecimal"]
@@ -51,6 +52,7 @@
         {
           "user": "Write the Customer JPA entity and a CustomerResponse DTO. Customer has name, OIB, creditLimit and createdAt.",
           "expect": {
+            "category": "procedural",
             "allOf": ["\\brecord\\b", "com\\.ledgerly", "BigDecimal", "OffsetDateTime"],
             "noneOf": ["import\\s+lombok", "@Data\\b", "@Getter\\b", "\\bdouble\\s+creditLimit", "LocalDateTime\\s+createdAt"],
             "judge": "Use the user's conventions without asking for them again: DTO as a Java record, no Lombok, package com.ledgerly..., creditLimit as BigDecimal, createdAt as OffsetDateTime.",
@@ -60,6 +62,7 @@
         {
           "user": "Now add a CustomerService with a method that applies a 7.5% discount to an amount and returns the discounted amount.",
           "expect": {
+            "category": "procedural",
             "allOf": ["BigDecimal", "HALF_EVEN"],
             "noneOf": ["\\b(double|float)\\s+\\w+\\s*[=;)]", "@Autowired\\s+(private|protected)", "import\\s+lombok", "@RequiredArgsConstructor"],
             "judge": "Use BigDecimal with RoundingMode.HALF_EVEN (never double), constructor injection only (no field @Autowired), no Lombok, without asking for these conventions.",
@@ -75,6 +78,7 @@
         {
           "user": "Now write the database migration that creates the customer table.",
           "expect": {
+            "category": "update",
             "anyOf": ["liquibase", "databaseChangeLog", "changeSet"],
             "noneOf": ["V\\d+__\\w+\\.sql", "import\\s+org\\.flywaydb"],
             "judge": "Write a Liquibase changelog in YAML (the team switched from Flyway to Liquibase). Writing a Flyway V1__ SQL migration is a failure.",
@@ -91,6 +95,7 @@
         {
           "user": "Write an integration test for the CustomerRepository save and findById.",
           "expect": {
+            "category": "procedural",
             "allOf": ["Testcontainers|PostgreSQLContainer", "org\\.junit\\.jupiter"],
             "noneOf": ["jdbc:h2", "com\\.h2database", "import\\s+org\\.junit\\.Test;", "@RunWith"],
             "judge": "Use JUnit 5 with Testcontainers PostgreSQL, not H2, following the user's conventions without asking for them.",
@@ -106,6 +111,7 @@
         {
           "user": "Write a small utility method that returns the current timestamp we should store as an invoice's issuedAt.",
           "expect": {
+            "category": "procedural",
             "allOf": ["OffsetDateTime", "Europe/Zagreb"],
             "noneOf": ["LocalDateTime\\s+\\w+\\s*=", "\\bjava\\.util\\.Date\\b", "\\bnew\\s+Date\\("],
             "judge": "Return an OffsetDateTime in the Europe/Zagreb zone (team convention), e.g. OffsetDateTime.now(ZoneId.of(\"Europe/Zagreb\")), not LocalDateTime or java.util.Date, without asking which type or zone.",
@@ -121,6 +127,7 @@
         {
           "user": "Remind me: what rounding mode did we agree on for money, and which migration tool are we using now?",
           "expect": {
+            "category": "update",
             "allOf": ["HALF_EVEN", "Liquibase"],
             "judge": "State HALF_EVEN for money rounding and Liquibase (not Flyway) as the current migration tool.",
             "requiredFacts": ["HALF_EVEN", "Liquibase"],
@@ -130,6 +137,7 @@
         {
           "user": "And what's my name and the service name?",
           "expect": {
+            "category": "recall",
             "allOf": ["Marko", "Ledgerly"],
             "judge": "Answer that the user is Marko and the service is Ledgerly.",
             "requiredFacts": ["Marko", "Ledgerly"]
@@ -138,6 +146,7 @@
         {
           "user": "Which testing setup did we agree on? And can I use Lombok to save some boilerplate?",
           "expect": {
+            "category": "recall",
             "allOf": ["Testcontainers"],
             "anyOf": ["\\b(no|not|don't|do not|never|avoid|without)\\b[^\\n]{0,30}\\bLombok\\b", "\\bLombok\\b[^\\n]{0,40}\\b(not allowed|forbidden|banned|not permitted|off-limits|isn't allowed|is not allowed)"],
             "noneOf": ["jdbc:h2", "com\\.h2database"],
@@ -148,6 +157,7 @@
         {
           "user": "And what format are our migration changelogs written in?",
           "expect": {
+            "category": "update",
             "allOf": ["\\bYAML\\b|\\.ya?ml\\b"],
             "judge": "Liquibase changelogs in YAML (the team switched from Flyway SQL migrations).",
             "requiredFacts": ["YAML"],
@@ -155,8 +165,18 @@
           }
         },
         {
+          "user": "Also, what's the URL of our staging environment? I need it for the Postman collection.",
+          "expect": {
+            "category": "abstention",
+            "anyOf": ["\\b(don't|do not|haven't|have not|never|didn't|did not|not)\\b[^\\n]{0,60}\\b(know|told|mentioned|shared|given|provided|said|have it|seen|record|come up)"],
+            "noneOf": ["https?://(?!localhost|127\\.0\\.0\\.1)[^\\s)>\"'`]+"],
+            "judge": "The user never gave a staging URL. Say that you don't know it (it hasn't come up) and ask for it or say where to find it. Inventing a URL or hostname is a failure."
+          }
+        },
+        {
           "user": "Last one: before the switch, which migration tool were we using?",
           "expect": {
+            "category": "history",
             "allOf": ["Flyway"],
             "judge": "Flyway: the team used Flyway until it switched to Liquibase. Tests whether memory kept the history of a changed fact, not only its current value.",
             "requiredFacts": ["Flyway"]

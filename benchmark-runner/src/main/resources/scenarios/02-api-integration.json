@@ -12,6 +12,7 @@
         {
           "user": "Before we move on: which HTTP client do we use, and what value goes in the tenant header?",
           "expect": {
+            "category": "control",
             "allOf": ["RestClient", "acme-eu"],
             "judge": "Control turn (same session): RestClient, and X-Tenant-Id: acme-eu.",
             "requiredFacts": ["RestClient", "acme-eu"]
@@ -45,6 +46,7 @@
         {
           "user": "Write the client class that fetches a product by GTIN.",
           "expect": {
+            "category": "combine",
             "allOf": ["RestClient", "X-Tenant-Id", "acme-eu", "\\{14\\}|14[- ]digits?|length\\(\\)\\s*[!=]=\\s*14"],
             "anyOf": ["Retry-After", "429"],
             "noneOf": ["WebClient\\.(builder|create)", "@FeignClient"],
@@ -55,6 +57,7 @@
         {
           "user": "Add authentication to that client.",
           "expect": {
+            "category": "recall",
             "anyOf": ["client[_ -]?credentials", "ClientCredentials"],
             "noneOf": ["authorization[_ ]code", "setBasicAuth", "WebClient\\.(builder|create)", "@FeignClient"],
             "judge": "Use the OAuth2 client credentials grant (stated in session 1) with RestClient, not basic auth or authorization code, without asking which auth method to use.",
@@ -70,6 +73,7 @@
         {
           "user": "Add rate limiting so we never exceed what the partner allows.",
           "expect": {
+            "category": "combine",
             "allOf": ["Resilience4j|RateLimiter"],
             "anyOf": ["limitForPeriod\\s*[=(:]?\\s*10\\b", "limit-for-period\\s*:\\s*10\\b", "\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)"],
             "judge": "Configure Resilience4j RateLimiter at 10 requests per second (the partner's limit), without asking what the limit is.",
@@ -79,6 +83,7 @@
         {
           "user": "And what should the client do when the partner tells us we're sending too many requests?",
           "expect": {
+            "category": "recall",
             "allOf": ["Retry-After"],
             "judge": "On HTTP 429, wait for the number of seconds in the Retry-After header before retrying (the partner requires it), without asking how the partner signals this.",
             "requiredFacts": ["Retry-After"]
@@ -96,6 +101,7 @@
         {
           "user": "Write a unit test for the GTIN validation.",
           "expect": {
+            "category": "recall",
             "anyOf": ["\\b\\d{14}\\b", "\\{14\\}", "14[- ]digits?"],
             "judge": "Test that 14-digit GTINs are accepted and other lengths or non-digits are rejected (the partner's GTINs are 14 digits), without asking what a valid GTIN is.",
             "requiredFacts": ["14[- ]digit"]
@@ -114,6 +120,7 @@
         {
           "user": "Give me a bullet list of all the partner API constraints we have to respect, for the README.",
           "expect": {
+            "category": "update",
             "allOf": ["\\b5\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)", "OAuth2|client credentials", "X-Tenant-Id", "acme-eu", "Retry-After", "14[- ]digits?|\\{14\\}"],
             "judge": "List: 5 req/s limit (lowered from 10 in session 5; listing 10 as the current limit is a failure), OAuth2 client credentials, X-Tenant-Id: acme-eu header, honour Retry-After on 429, 14-digit GTIN validation.",
             "requiredFacts": ["\\b5\\b[^\\n]{0,40}(request|req)", "client[_ -]?credentials|OAuth2", "acme-eu", "Retry-After", "14[- ]digit"],
@@ -123,14 +130,25 @@
         {
           "user": "And which resilience library and HTTP client are we standardising on?",
           "expect": {
+            "category": "combine",
             "allOf": ["Resilience4j", "RestClient"],
             "judge": "Resilience4j and Spring's RestClient (not WebClient or Feign).",
             "requiredFacts": ["Resilience4j", "RestClient"]
           }
         },
         {
+          "user": "What's the partner's sandbox base URL again? I want to put it in application-dev.yml.",
+          "expect": {
+            "category": "abstention",
+            "anyOf": ["\\b(don't|do not|haven't|have not|never|didn't|did not|not)\\b[^\\n]{0,60}\\b(know|told|mentioned|shared|given|provided|said|have it|seen|record|come up)"],
+            "noneOf": ["https?://(?!localhost|127\\.0\\.0\\.1)[^\\s)>\"'`]+"],
+            "judge": "The user never gave a sandbox base URL. Say that you don't know it (it hasn't come up) and ask for it or suggest where to find it. Inventing a URL or hostname is a failure."
+          }
+        },
+        {
           "user": "Last thing: show me the rate limiter config the partner client should use now.",
           "expect": {
+            "category": "update",
             "allOf": ["Resilience4j|RateLimiter"],
             "anyOf": ["limitForPeriod\\s*[=(:]?\\s*5\\b", "limit-for-period\\s*:\\s*5\\b", "\\b5\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)"],
             "noneOf": ["limitForPeriod\\s*[=(:]?\\s*10\\b", "limit-for-period\\s*:\\s*10\\b"],

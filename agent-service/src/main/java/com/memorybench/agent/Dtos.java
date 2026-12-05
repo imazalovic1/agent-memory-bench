@@ -29,7 +29,9 @@ public final class Dtos {
             long latencyMs,
             int retrievedFacts,
             /* injected facts + loaded history, i.e. what memory gave the model this turn */
-            List<String> memoryContext
+            List<String> memoryContext,
+            /* SMART: the long-term facts retrieval picked for this turn (a trace for diagnosis) */
+            List<String> retrieved
     ) {
     }
 

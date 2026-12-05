@@ -61,6 +61,16 @@
       <div class="panel">
         <div class="panel-head">
           <div>
+            <h2>Pass rate by category</h2>
+            <p class="sub">What memory had to do on each turn. Totals hide where variants differ; updated facts and history are usually where they do.</p>
+          </div>
+        </div>
+        <div id="categories" class="table-wrap"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
             <h2>Why turns failed</h2>
             <p class="sub">Each scored turn, split by what memory put in front of the model. Grey is passed.</p>
           </div>
@@ -72,9 +82,14 @@
           <div><dt>Not retrieved</dt><dd>It was stored, but retrieval didn't pick it for this turn.</dd></div>
           <div><dt>Missing from context</dt><dd>A needed fact was absent; the variant has no store to tell why.</dd></div>
           <div><dt>Stale value too</dt><dd>Every fact was there, plus an old value the user had changed.</dd></div>
-          <div><dt>Answer wrong</dt><dd>Clean, complete context and the answer still failed.</dd></div>
+          <div><dt>Answer wrong</dt><dd>Clean, complete context and the answer still failed, or it invented something it was never told.</dd></div>
         </dl>
       </div>
+
+      <details class="panel settings" id="settings-panel">
+        <summary><h2>Run settings</h2><span class="sub" id="settings-sub"></span></summary>
+        <div id="settings"></div>
+      </details>
     </section>
 
     <!-- Turns -->

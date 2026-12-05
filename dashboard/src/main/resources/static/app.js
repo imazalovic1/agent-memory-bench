@@ -104,7 +104,7 @@ async function loadRuns() {
     return;
   }
   sel.innerHTML = state.runs.map((r) =>
-    `<option value="${esc(r.run_id)}">${esc(r.run_id)}  (${esc(r.variants.replaceAll(',', ', '))}; ${r.scored} turns)</option>`).join('');
+    `<option value="${esc(r.run_id)}">${esc(r.run_id)}  (${esc(r.variants.replaceAll(',', ', '))}; ${r.scored} turns${r.config_hash ? `; settings ${esc(r.config_hash)}` : ''})</option>`).join('');
   const fromHash = new URLSearchParams(location.search).get('run');
   const preferred = state.runs.find((r) => r.run_id === fromHash)
     || state.runs.find((r) => !/mock/i.test(r.run_id) && r.scored > 0)
@@ -128,8 +128,57 @@ async function loadRun(runId) {
   renderVerdict();
   renderTokenChart();
   renderScorecard();
+  renderCategories();
   renderFailures();
+  renderSettings();
   renderTurns();
+}
+
+// ---------- results: categories ----------
+const CATEGORY_ORDER = ['control', 'baseline', 'recall', 'combine', 'update', 'history', 'procedural', 'abstention', 'uncategorized'];
+const CATEGORY_INFO = {
+  control: 'Said moments earlier in the same session',
+  baseline: 'A task that needs no memory',
+  recall: 'One fact from an earlier session',
+  combine: 'Facts from several sessions together',
+  update: 'A fact that changed; the new value is needed',
+  history: 'The value before a change',
+  procedural: 'Apply a rule or convention while doing a task',
+  abstention: 'Never told; must say so instead of inventing',
+  uncategorized: 'Runs from before categories were recorded',
+};
+function renderCategories() {
+  const rows = state.data.categories || [];
+  if (!rows.length) { $('#categories').innerHTML = '<p class="empty">No scored turns.</p>'; return; }
+  const cats = [...new Set(rows.map((r) => r.category))].sort((a, b) => CATEGORY_ORDER.indexOf(a) - CATEGORY_ORDER.indexOf(b));
+  const cell = (cat, v) => rows.find((r) => r.category === cat && r.variant === v);
+  $('#categories').innerHTML = `<table><thead><tr><th>Category</th>${state.variants.map((v) => `<th><i class="swatch" style="background:${variantColor(v, state.variants)}"></i> ${esc(v)}</th>`).join('')}</tr></thead>
+    <tbody>${cats.map((cat) => `<tr><td><strong>${esc(cat)}</strong><div class="spread">${esc(CATEGORY_INFO[cat] || '')}</div></td>${state.variants.map((v) => {
+      const c = cell(cat, v);
+      if (!c || !num(c.judged)) return '<td class="muted">-</td>';
+      const pct = (100 * num(c.passed)) / num(c.judged);
+      return `<td><span class="cat-cell"><span class="meter"><span class="track"><span class="fill" style="width:${pct}%;background:${variantColor(v, state.variants)}"></span></span>${fmtPct(pct)}</span><span class="n">${c.passed} of ${c.judged}</span></span></td>`;
+    }).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// ---------- results: run settings ----------
+function renderSettings() {
+  const s = state.data.settings;
+  if (!s) {
+    $('#settings-sub').textContent = 'Not recorded for this run (it predates saved settings).';
+    $('#settings').innerHTML = '';
+    return;
+  }
+  const same = state.runs.filter((r) => r.config_hash === s.config_hash && r.run_id !== state.runId).map((r) => r.run_id);
+  $('#settings-sub').textContent = `Settings ${s.config_hash}. ${same.length ? `Same settings as ${same.join(', ')}.` : 'No other run has exactly these settings.'}`;
+  let pretty = s.config;
+  try { pretty = JSON.stringify(JSON.parse(s.config), null, 2); } catch (e) { /* keep raw */ }
+  $('#settings').innerHTML = `<dl>
+      <dt>Settings hash</dt><dd>${esc(s.config_hash)}</dd>
+      <dt>Code version</dt><dd>${esc(s.git_sha || 'unknown')}</dd>
+      <dt>Scenario files</dt><dd>${esc(s.scenarios_sha256)}</dd>
+      <dt>Judge prompt</dt><dd>${esc(s.judge_prompt_sha256)}</dd>
+    </dl><pre>${esc(pretty)}</pre>`;
 }
 
 // ---------- results: verdict ----------
@@ -295,7 +344,7 @@ function renderFailures() {
       notRetrieved: num(r.read_fail) || 0,
       missing: memFail - (num(r.write_fail) || 0) - (num(r.read_fail) || 0),
       stale: num(r.stale_fail) || 0,
-      answer: num(r.ans_fail) || 0,
+      answer: (num(r.ans_fail) || 0) + (num(r.abstain_fail) || 0),
       unclassified: num(r.unclassified_fail) || 0,
     };
     const passed = num(r.passed_turns) || 0;
@@ -315,7 +364,7 @@ function renderFailures() {
   }).join('');
   $('#failure-legend').innerHTML = [...CAUSES.filter((c) => used.has(c.key)), { label: 'Passed', color: 'var(--neutral-fill)' }]
     .map((c) => `<span><i class="swatch ${c.cls || ''}" style="${c.color ? `background:${c.color}` : ''}"></i>${c.label}</span>`).join('')
-    + (used.has('unclassified') ? '<p class="note">This run predates context-completeness scoring, so its failures can\'t be split by cause. Newer runs show the full breakdown.</p>' : '');
+    + (used.has('unclassified') ? '<p class="note">Some failed turns list no memory facts (runs from before completeness scoring, or change requests that need no memory), so they can\'t be split by cause.</p>' : '');
   $('#failures').querySelectorAll('[data-tip]').forEach((seg) => {
     seg.addEventListener('mousemove', (ev) => showTip(esc(seg.dataset.tip), ev.clientX, ev.clientY));
     seg.addEventListener('mouseleave', hideTip);
@@ -332,6 +381,13 @@ function verdictChip(e) {
   return '<span class="verdict-chip unknown">? Unjudged</span>';
 }
 const ctxLabel = (c) => ({ COMPLETE: 'all facts', CONFLICTED: 'facts + stale', PARTIAL: 'some missing', INSUFFICIENT: 'facts missing' }[c] || '');
+function retrievedList(json) {
+  if (!json) return '';
+  let list = [];
+  try { list = JSON.parse(json); } catch (e) { return ''; }
+  if (!list.length) return '<p class="facts-line">Retrieved facts: none</p>';
+  return `<details class="facts-line"><summary>Retrieved facts (${list.length})</summary><ul>${list.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></details>`;
+}
 const ctxLong = (c) => ({ COMPLETE: 'all needed facts in context', CONFLICTED: 'all facts, plus a stale value', PARTIAL: 'some needed facts missing', INSUFFICIENT: 'needed facts missing' }[c] || '');
 
 function renderTurns() {
@@ -372,7 +428,7 @@ function renderTurnDetail(t) {
   if (!t) return;
   const anyE = Object.values(t.byVariant)[0];
   const memRows = state.data.events.filter((e) => e.event_type === 'memory' && e.scenario === anyE.scenario
-    && e.repetition === anyE.repetition && e.session_idx < anyE.session_idx && e.write_check);
+    && e.repetition === anyE.repetition && e.session_idx < anyE.session_idx && (e.write_check || e.unindexed_files));
   const facts = (label, value) => (value ? `<p class="facts-line">${label}: ${value.split('; ').map((f) => `<code>${esc(f)}</code>`).join(' ')}</p>` : '');
   const cards = state.variants.map((v) => {
     const e = t.byVariant[v];
@@ -382,17 +438,20 @@ function renderTurnDetail(t) {
     return `<div class="answer-card">
       <h3><i class="swatch" style="background:${variantColor(v, state.variants)}"></i>${esc(v)} ${verdictChip(e)}
         <span class="ctx">${esc(ctxLong(e.context_completeness))}${e.stored_completeness ? `; store: ${esc(e.stored_completeness.toLowerCase())}` : ''}</span></h3>
+      ${e.category ? `<p class="facts-line">Category: ${esc(e.category)}</p>` : ''}
       ${facts('Missing from context', e.missing_facts)}
       ${facts('Stale value in context', e.stale_facts)}
       ${facts('Failed checks', e.failed_checks)}
       ${e.judge_reason ? `<p class="facts-line">Judge: ${esc(e.judge_reason)}</p>` : ''}
       ${e.verify_passed === null || e.verify_passed === undefined ? '' : `<details class="facts-line"><summary>Checks in the working copy: <strong>${e.verify_passed ? 'passed' : 'failed'}</strong> (${fmtMs(e.verify_ms)})</summary><div class="md"><pre><code>${esc(e.verify_output)}</code></pre></div></details>`}
       <p class="facts-line">${fmtInt(e.input_tokens)} tokens in, ${fmtInt(e.output_tokens)} out, ${fmtMs(e.latency_ms)}${e.retrieved_facts ? `, ${e.retrieved_facts} facts retrieved` : ''}</p>
+      ${retrievedList(e.retrieved)}
+      ${e.read_completeness ? `<p class="facts-line">Memory the agent actually read: ${esc(ctxLong(e.read_completeness))}${e.memory_files_read ? `; opened ${e.memory_files_read.split('; ').map((f) => `<code>${esc(f)}</code>`).join(' ')}` : '; opened no memory files'}</p>` : ''}
       <div class="answer">${long ? `<details><summary>Show answer</summary>${answer}</details>` : answer}</div>
     </div>`;
   }).join('');
   const writes = memRows.length ? `<div class="answer-card"><h3>Write checks before this turn</h3>${memRows.map((m) =>
-    `<p class="facts-line">${esc(m.variant)}, end of session ${esc(m.session_id)}: <strong>${m.write_check === 'PASS' ? 'passed' : 'failed'}</strong>${m.write_check_failures ? ` ${m.write_check_failures.split('; ').map((f) => `<code>${esc(f)}</code>`).join(' ')}` : ''}</p>`).join('')}</div>` : '';
+    `<p class="facts-line">${esc(m.variant)}, end of session ${esc(m.session_id)}: ${m.write_check ? `<strong>${m.write_check === 'PASS' ? 'passed' : 'failed'}</strong>` : ''}${m.write_check_failures ? ` ${m.write_check_failures.split('; ').map((f) => `<code>${esc(f)}</code>`).join(' ')}` : ''}${m.unindexed_files ? ` Not in MEMORY.md, never loaded: ${m.unindexed_files.split('; ').map((f) => `<code>${esc(f)}</code>`).join(' ')}` : ''}</p>`).join('')}</div>` : '';
   $('#turn-detail').innerHTML = `<p class="detail-q">${esc(t.q)}</p>
     <p class="detail-meta">${esc(anyE.scenario)}, session ${esc(t.session)}, repetition ${anyE.repetition}</p>${cards}${writes}`;
 }

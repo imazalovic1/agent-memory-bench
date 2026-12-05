@@ -37,10 +37,20 @@ public record Scenario(String id, String description, List<Session> sessions, St
      *                      turn is CONFLICTED instead of COMPLETE: memory still offers the old value as current.
      * @param verify        change request: after the turn, run commands in the agent's working copy and grade
      *                      the outcome (hidden tests, conventions) instead of only the answer text
+     * @param category      what memory has to do for this turn, for per-category pass rates (see CATEGORIES)
      */
     public record Expect(List<String> allOf, List<String> anyOf, List<String> noneOf, String judge,
-                         List<String> requiredFacts, List<String> staleFacts, Verify verify) {
+                         List<String> requiredFacts, List<String> staleFacts, Verify verify, String category) {
     }
+
+    /**
+     * control: same-session sanity check. recall: one fact from an earlier session. combine: facts from several
+     * sessions together. update: a fact that changed, current value needed. history: the value before a change.
+     * procedural: apply a rule or convention while doing a task. abstention: never told, must say so instead of
+     * inventing. baseline: a task that needs no memory (change-request control).
+     */
+    public static final java.util.Set<String> CATEGORIES = java.util.Set.of(
+            "control", "recall", "combine", "update", "history", "procedural", "abstention", "baseline");
 
     /**
      * @param restoreFrom    commit to copy the hidden files from, usually the real solution of the change request

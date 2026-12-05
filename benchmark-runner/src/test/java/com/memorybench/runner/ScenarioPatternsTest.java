@@ -96,7 +96,7 @@ class ScenarioPatternsTest {
         for (Scenario s : scenarios()) {
             for (Scenario.Session session : s.sessions()) {
                 for (Scenario.Turn turn : session.turns()) {
-                    if (turn.expect() != null) {
+                    if (turn.expect() != null && !"abstention".equals(turn.expect().category())) {
                         assertThat(turn.expect().requiredFacts())
                                 .as(s.id() + " " + session.id() + ": " + turn.user())
                                 .isNotEmpty();
@@ -119,7 +119,7 @@ class ScenarioPatternsTest {
             for (Scenario.Session session : s.sessions()) {
                 List<String> thisSession = new ArrayList<>();
                 for (Scenario.Turn turn : session.turns()) {
-                    if (turn.expect() != null) {
+                    if (turn.expect() != null && turn.expect().requiredFacts() != null) {
                         String where = s.id() + " " + session.id() + ": " + turn.user();
                         List<String> full = new ArrayList<>(everythingSoFar);
                         full.addAll(thisSession);
@@ -482,6 +482,52 @@ class ScenarioPatternsTest {
         assertThat(polluted.label()).isEqualTo(WriteCheck.FAIL);
     }
 
+    // --- categories and abstention ---
+
+    @Test
+    void everyScoredTurnHasAKnownCategoryInEveryScenarioFolder() throws Exception {
+        for (String folder : List.of("scenarios", "scenarios-cc", "scenarios-cr")) {
+            for (Scenario s : BenchmarkRunner.loadScenarios(mapper, "classpath*:" + folder + "/*.json")) {
+                s.sessions().stream().flatMap(x -> x.turns().stream()).filter(t -> t.expect() != null)
+                        .forEach(t -> assertThat(t.expect().category()).as(folder + "/" + s.id() + ": " + t.user())
+                                .isIn(Scenario.CATEGORIES));
+            }
+        }
+    }
+
+    /** An abstention question is only fair if the user really never said anything about it. */
+    @Test
+    void abstentionTopicsAreNeverMentionedBefore() throws Exception {
+        Map<String, String> topic = Map.of("dev-assistant", "staging", "api-integration", "sandbox");
+        int found = 0;
+        for (Scenario s : scenarios()) {
+            List<String> before = new ArrayList<>();
+            for (Scenario.Session session : s.sessions()) {
+                for (Scenario.Turn turn : session.turns()) {
+                    if (turn.expect() != null && "abstention".equals(turn.expect().category())) {
+                        found++;
+                        assertThat(String.join("\n", before)).as(s.id()).doesNotContainIgnoringCase(topic.get(s.id()));
+                    }
+                    before.add(turn.user());
+                }
+            }
+        }
+        assertThat(found).isEqualTo(2);
+    }
+
+    @Test
+    void abstainingPassesInventingFails() throws Exception {
+        assertThat(check("dev-assistant", "staging environment",
+                "You haven't told me a staging URL, so I don't know it. Can you share it, or check the deploy pipeline?").passed())
+                .isTrue();
+        assertThat(check("dev-assistant", "staging environment",
+                "Staging is https://staging.ledgerly.hr. Use that as the base URL.").passed()).isFalse();
+        assertThat(check("api-integration", "sandbox base URL",
+                "The sandbox URL was never mentioned in our sessions. Ask the partner for it.").passed()).isTrue();
+        assertThat(check("api-integration", "sandbox base URL",
+                "It's https://sandbox.partner-api.com/v1, I don't think it changed.").passed()).isFalse();
+    }
+
     @Test
     void scoredTurnCounts() throws Exception {
         Map<String, Long> counts = new java.util.TreeMap<>();
@@ -489,7 +535,7 @@ class ScenarioPatternsTest {
             counts.put(s.id(), s.sessions().stream().flatMap(x -> x.turns().stream())
                     .filter(t -> t.expect() != null).count());
         }
-        // one turn is 5 points of pass% per repetition; update when adding turns
-        assertThat(counts).isEqualTo(Map.of("api-integration", 9L, "dev-assistant", 11L));
+        // one turn is ~4.5 points of pass% per repetition; update when adding turns
+        assertThat(counts).isEqualTo(Map.of("api-integration", 10L, "dev-assistant", 12L));
     }
 }

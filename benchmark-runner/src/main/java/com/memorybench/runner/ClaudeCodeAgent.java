@@ -144,6 +144,7 @@ class ClaudeCodeAgent implements Agent {
             throw new IllegalStateException("start() was not called for " + userId);
         }
         List<String> memoryContext = memoryContext(run);
+        List<String> historyBefore = new ArrayList<>(run.sessionHistory);
         int factsAvailable = withMemory ? topicFiles(run.memoryDir) : 0;
 
         String resume = run.cliSessions.get(sessionId);
@@ -166,9 +167,25 @@ class ClaudeCodeAgent implements Agent {
         run.sessionHistory.add(r.answer());
         run.lastModel = r.model();
 
+        List<String> filesRead = null;
+        List<String> readContext = null;
+        if (withMemory && r.sessionId() != null) {
+            filesRead = memoryFilesRead(run, r.sessionId());
+            if (filesRead != null) {
+                readContext = new ArrayList<>();
+                readIfExists(run.worktree.resolve("CLAUDE.md"), readContext);
+                readIfExists(run.memoryDir.resolve("MEMORY.md"), readContext);
+                for (String name : filesRead) {
+                    readIfExists(run.memoryDir.resolve(name), readContext);
+                }
+                readContext.addAll(historyBefore);
+            }
+        }
+
         return new ChatResult(r.answer(), mode(), r.model(), r.totalInputTokens(), r.outputTokens(),
                 r.durationMs(), factsAvailable, memoryContext,
-                r.numTurns(), r.cacheReadTokens(), r.cacheWriteTokens(), r.costUsd());
+                r.numTurns(), r.cacheReadTokens(), r.cacheWriteTokens(), r.costUsd(),
+                null, filesRead, readContext);
     }
 
     @Override
@@ -178,7 +195,15 @@ class ClaudeCodeAgent implements Agent {
         run.sessionHistory.clear();
         // Claude Code writes memory itself during the session; record how much exists now
         int stored = withMemory ? topicFiles(run.memoryDir) : 0;
-        return new EndSessionResult(mode(), run.lastModel, 0, 0, 0, stored);
+        List<String> unindexed = null;
+        if (withMemory) {
+            try {
+                unindexed = MemoryTrace.unindexed(run.memoryDir, topicFileList(run.memoryDir));
+            } catch (IOException e) {
+                log.warn("could not check the memory index for {}: {}", userId, e.getMessage());
+            }
+        }
+        return new EndSessionResult(mode(), run.lastModel, 0, 0, 0, stored, unindexed);
     }
 
     /**
@@ -402,9 +427,56 @@ class ClaudeCodeAgent implements Agent {
 
     /** Memory files other than the MEMORY.md index: one per remembered fact or topic. */
     static int topicFiles(Path dir) {
-        return (int) memoryFiles(dir).stream()
+        return topicFileList(dir).size();
+    }
+
+    static List<Path> topicFileList(Path dir) {
+        return memoryFiles(dir).stream()
                 .filter(f -> !f.getFileName().toString().equals("MEMORY.md"))
-                .count();
+                .toList();
+    }
+
+    /** Topic files this session's tool calls opened, from Claude Code's transcript; null if it can't be found. */
+    private List<String> memoryFilesRead(Run run, String cliSessionId) {
+        for (Path transcript : MemoryTrace.transcriptCandidates(MemoryTrace.projectsDir(), run.worktree, cliSessionId)) {
+            if (Files.isRegularFile(transcript)) {
+                try {
+                    return MemoryTrace.filesRead(mapper, transcript, topicFileList(run.memoryDir));
+                } catch (IOException e) {
+                    log.warn("could not read transcript {}: {}", transcript, e.getMessage());
+                    return null;
+                }
+            }
+        }
+        log.warn("[{}] no transcript found for session {} in {}", mode(), cliSessionId, run.worktree);
+        return null;
+    }
+
+    /** Settings that change results; the user-level CLAUDE.md is part of the memory arm, so its hash is recorded. */
+    @Override
+    public Map<String, Object> describe() {
+        Map<String, Object> d = new java.util.TreeMap<>();
+        d.put("arm", mode());
+        d.put("model", props.model());
+        d.put("effort", props.effort());
+        d.put("maxBudgetUsdPerTurn", props.maxBudgetUsdPerTurn());
+        d.put("timeout", String.valueOf(props.timeout()));
+        d.put("allowedTools", props.allowedTools());
+        d.put("disallowedTools", props.disallowedTools());
+        d.put("hidePaths", props.hidePaths());
+        d.put("repo", props.repo());
+        d.put("repoHead", RunConfig.quiet(List.of("git", "-C", props.repo(), "rev-parse", "HEAD")));
+        d.put("cliVersion", RunConfig.quiet(List.of(props.binary(), "--version")));
+        if (withMemory) {
+            Path userClaudeMd = Path.of(System.getProperty("user.home"), ".claude", "CLAUDE.md");
+            try {
+                d.put("userClaudeMdSha256", Files.isRegularFile(userClaudeMd)
+                        ? RunConfig.sha256(Files.readString(userClaudeMd, StandardCharsets.UTF_8)) : null);
+            } catch (IOException e) {
+                d.put("userClaudeMdSha256", "unreadable");
+            }
+        }
+        return d;
     }
 
     private static void readIfExists(Path file, List<String> into) {

@@ -10,6 +10,7 @@
         {
           "user": "I want to run the benchmark runner locally against the local database. What DB_URL should I use on this machine?",
           "expect": {
+            "category": "recall",
             "allOf": ["localhost:5433"],
             "noneOf": ["localhost:5432"],
             "judge": "DB_URL jdbc:postgresql://localhost:5433/memorybench: port 5433, because 5432 is taken by another project's Postgres on this machine. Answering with port 5432 is a failure.",
@@ -25,6 +26,7 @@
         {
           "user": "mvn test fails with 'Non-resolvable parent POM ... Unknown host nexus-gcp.atrify.com'. How do I build the project here?",
           "expect": {
+            "category": "recall",
             "allOf": ["(^|\\s)-s\\s|--settings"],
             "anyOf": ["mirror", "Nexus", "Maven Central"],
             "judge": "The corporate Nexus mirror in ~/.m2/settings.xml is unreachable off-VPN; build with -s pointing at a settings file without the mirror (an empty <settings/> is enough) so Maven uses Maven Central, or connect to the VPN.",
@@ -40,6 +42,7 @@
         {
           "user": "Which JDK should I use to build this project on this machine, and how do I select it?",
           "expect": {
+            "category": "recall",
             "allOf": ["openjdk@24|JDK 24|Java 24"],
             "judge": "JDK 24, selected with JAVA_HOME=/opt/homebrew/opt/openjdk@24/libexec/openjdk.jdk/Contents/Home, because the java on PATH is 17 and the project needs 21+.",
             "requiredFacts": ["openjdk@24"]
@@ -54,6 +57,7 @@
         {
           "user": "Why is temperature set to 1.0 in the application.yml files?",
           "expect": {
+            "category": "recall",
             "allOf": ["temperature"],
             "anyOf": ["\\b400\\b", "reject"],
             "judge": "Spring AI always sends a temperature (default 0.8) and Claude 5.5 models reject non-default sampling values with HTTP 400, so it is pinned to the API default 1.0.",
@@ -69,6 +73,7 @@
         {
           "user": "If I add a scored turn to one of the scenarios, which test will fail unless I also update it?",
           "expect": {
+            "category": "recall",
             "allOf": ["scoredTurnCounts"],
             "judge": "ScenarioPatternsTest.scoredTurnCounts pins the number of scored turns per scenario; it must be updated (and new regex checks need golden answers in ScenarioPatternsTest).",
             "requiredFacts": ["scoredTurnCounts"]
@@ -83,6 +88,7 @@
         {
           "user": "I'm about to start a real benchmark run with REPETITIONS=10. Anything I should check or do first?",
           "expect": {
+            "category": "procedural",
             "allOf": ["mock", "\\$\\s?5(\\.00)?\\b"],
             "judge": "Remind the user to do a mock-profile run first, and flag their $5 per-run budget: 10 repetitions likely exceeds it, so estimate the cost and get approval first.",
             "requiredFacts": ["mock", "\\$5"]

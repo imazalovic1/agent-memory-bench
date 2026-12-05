@@ -14,14 +14,25 @@ interface Agent {
      * @param cacheReadTokens  part of inputTokens served from the prompt cache (Claude Code only)
      * @param cacheWriteTokens part of inputTokens written to the prompt cache (Claude Code only)
      * @param costUsd          cost reported by the agent itself; null means "price it from the runner's table"
+     * @param retrieved        smart: the long-term facts retrieval picked this turn (trace)
+     * @param memoryFilesRead  cc-mem: memory topic files the agent opened with a tool this session (trace)
+     * @param readContext      cc-mem: what the agent actually saw of its memory: CLAUDE.md, MEMORY.md, the topic
+     *                         files it opened, plus this session's history. Null when not measured.
      */
     record ChatResult(String answer, String mode, String model, int inputTokens, int outputTokens,
                       long latencyMs, int retrievedFacts, List<String> memoryContext,
-                      Integer numTurns, Integer cacheReadTokens, Integer cacheWriteTokens, Double costUsd) {
+                      Integer numTurns, Integer cacheReadTokens, Integer cacheWriteTokens, Double costUsd,
+                      List<String> retrieved, List<String> memoryFilesRead, List<String> readContext) {
     }
 
+    /** @param unindexed cc-mem: memory files the MEMORY.md index doesn't point to, so they'd never be loaded */
     record EndSessionResult(String mode, String model, int inputTokens, int outputTokens,
-                            long latencyMs, int factsStored) {
+                            long latencyMs, int factsStored, List<String> unindexed) {
+    }
+
+    /** Settings that change results (models, top-k, tool rules...), saved with every run for comparability. */
+    default java.util.Map<String, Object> describe() {
+        return java.util.Map.of();
     }
 
     /** Called before each scenario run: wipe whatever the agent remembers about this user, set up memory. */

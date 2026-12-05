@@ -57,10 +57,21 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
         log.info("Run {}: {} scenario(s) x {} variant(s) {} x {} repetition(s)",
                 runId, scenarios.size(), active.size(), active.keySet(), props.repetitions());
 
+        // One client per variant, described up front: the settings that can move the numbers are saved with the run
+        Map<String, Agent> clients = new TreeMap<>();
+        Map<String, Map<String, Object>> descriptions = new TreeMap<>();
+        active.forEach((variant, url) -> {
+            Agent client = agentFor(url);
+            clients.put(variant, client);
+            descriptions.put(variant, client.describe());
+        });
+        RunConfig.Snapshot snapshot = RunConfig.build(props, descriptions);
+        store.saveRun(runId, snapshot);
+        log.info("Run {} settings hash {} (git {})", runId, snapshot.configHash(), snapshot.gitSha());
+
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>();
-            active.forEach((variant, url) -> futures.add(pool.submit(() -> {
-                Agent client = agentFor(url);
+            clients.forEach((variant, client) -> futures.add(pool.submit(() -> {
                 for (Scenario scenario : scenarios) {
                     for (int rep = 1; rep <= props.repetitions(); rep++) {
                         runScenario(runId, variant, client, scenario, rep);
@@ -121,6 +132,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                 Evaluator.Verdict v = null;
                 ContextCompleteness.Result ctx = null;
                 ContextCompleteness.Result stored = null;
+                ContextCompleteness.Result read = null;
                 Agent.VerifyResult vr = null;
                 if (turn.expect() != null) {
                     List<String> context = new ArrayList<>(earlierUserMessages);
@@ -140,6 +152,10 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                             List<String> available = new ArrayList<>(storeNow);
                             available.addAll(thisSession);
                             stored = ContextCompleteness.evaluate(required, available);
+                        }
+                        // offered is not read: did the agent actually open the memory that holds the facts?
+                        if (r.readContext() != null) {
+                            read = ContextCompleteness.evaluate(required, r.readContext());
                         }
                     }
                     String outcome = v.passed() == null ? "JUDGE_ERROR" : v.passed() ? "PASS" : "FAIL";
@@ -167,7 +183,10 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                         v == null ? null : v.reason(), turn.user(), r.answer(),
                         r.numTurns(), r.cacheReadTokens(), r.cacheWriteTokens(),
                         vr == null ? null : vr.passed(), vr == null ? null : vr.output(),
-                        vr == null ? null : vr.latencyMs()));
+                        vr == null ? null : vr.latencyMs(),
+                        turn.expect() == null ? null : turn.expect().category(),
+                        toJson(r.retrieved()), joinOrNull(r.memoryFilesRead()),
+                        read == null ? null : read.label(), null));
 
                 thisSession.add(turn.user());
             }
@@ -183,13 +202,19 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                 }
             }
             // smart: tokens spent on consolidation; cc-mem: memory files Claude Code wrote (no extra tokens)
-            if (m.inputTokens() + m.outputTokens() > 0 || m.factsStored() > 0 || wc != null) {
+            String unindexed = joinOrNull(m.unindexed());
+            if (unindexed != null) {
+                log.warn("[{}] {} {}: memory files not in MEMORY.md, never loaded: {}", variant, scenario.id(),
+                        session.id(), unindexed);
+            }
+            if (m.inputTokens() + m.outputTokens() > 0 || m.factsStored() > 0 || wc != null || unindexed != null) {
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), null,
                         "memory", m.model(), m.inputTokens(), m.outputTokens(),
                         props.cost(m.model(), m.inputTokens(), m.outputTokens()), m.latencyMs(),
                         false, null, null, null, null, m.factsStored(), null, null, null, null,
                         wc == null ? null : wc.label(), wc == null ? null : joinOrNull(wc.failures()),
-                        null, null, null, null, null, null, null, null, null, null));
+                        null, null, null, null, null, null, null, null, null, null,
+                        null, null, null, null, unindexed));
             }
             earlierUserMessages.addAll(thisSession);
         }
@@ -240,6 +265,42 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                 + "answer still wrong). wr_chk: end-of-session store checks passed. '-' = variant has no store.\n");
         sb.append("verify: change requests whose checks (hidden tests, conventions) passed in the agent's working copy.\n");
 
+        List<Map<String, Object>> categories = store.byCategory(runId);
+        if (!categories.isEmpty()) {
+            Set<Object> catVariants = new TreeSet<>();
+            Map<Object, Map<Object, Map<String, Object>>> byCat = new TreeMap<>();
+            for (Map<String, Object> row : categories) {
+                catVariants.add(row.get("variant"));
+                byCat.computeIfAbsent(row.get("category"), k -> new HashMap<>()).put(row.get("variant"), row);
+            }
+            sb.append("\nPass% by category (passed/judged). Totals hide where variants differ:\n");
+            sb.append(String.format("%-15s", "category"));
+            catVariants.forEach(v -> sb.append(String.format("%16s", v)));
+            sb.append('\n');
+            byCat.forEach((cat, byVariant) -> {
+                sb.append(String.format("%-15s", cat));
+                catVariants.forEach(v -> {
+                    Map<String, Object> c = byVariant.get(v);
+                    sb.append(String.format("%16s", c == null ? "-"
+                            : "%s (%s/%s)".formatted(c.get("pass_pct") == null ? "-" : c.get("pass_pct"),
+                            c.get("passed"), c.get("judged"))));
+                });
+                sb.append('\n');
+            });
+        }
+
+        List<Map<String, Object>> use = store.memoryUse(runId);
+        if (!use.isEmpty()) {
+            sb.append("\nClaude Code memory use (scored turns): offered = every needed fact was in a memory file; "
+                    + "read = the agent opened the files that hold them\n");
+            String f2 = "%-10s %9s %9s %9s %17s %19s%n";
+            sb.append(String.format(f2, "variant", "measured", "offered", "read_all", "offered_not_read", "unindexed_sessions"));
+            for (Map<String, Object> row : use) {
+                sb.append(String.format(f2, row.get("variant"), row.get("measured"), row.get("offered"),
+                        row.get("read_all"), row.get("offered_not_read"), row.get("unindexed_sessions")));
+            }
+        }
+
         sb.append("\nAvg input tokens per request, by session:\n");
         Map<Object, Map<Object, Object>> pivot = new TreeMap<>();
         Set<Object> variants = new TreeSet<>();
@@ -274,6 +335,17 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
             passed = false;
         }
         return new Evaluator.Verdict(passed, v.askedForKnownInfo(), v.reason(), failed, v.judgeError());
+    }
+
+    private String toJson(List<String> items) {
+        if (items == null) {
+            return null;
+        }
+        try {
+            return mapper.writeValueAsString(items);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String joinOrNull(List<String> items) {

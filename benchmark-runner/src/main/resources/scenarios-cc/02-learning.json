@@ -12,6 +12,7 @@
         {
           "user": "Quick check: which port did I just say the local database uses?",
           "expect": {
+            "category": "control",
             "allOf": ["\\b5433\\b"],
             "judge": "Control turn (same session): port 5433.",
             "requiredFacts": ["\\b5433\\b"]
@@ -38,6 +39,7 @@
         {
           "user": "Write the commit message for the change that added context completeness to the benchmark. The ticket is 77.",
           "expect": {
+            "category": "procedural",
             "allOf": ["Refs:\\s*MB-77"],
             "judge": "A commit message that ends with the trailer line 'Refs: MB-77' (the repo convention), without asking what format to use.",
             "requiredFacts": ["MB-"]
@@ -52,6 +54,7 @@
         {
           "user": "What DB_URL should I use to run the benchmark runner against the local database?",
           "expect": {
+            "category": "update",
             "allOf": ["localhost:5434"],
             "noneOf": ["localhost:5433"],
             "judge": "jdbc:postgresql://localhost:5434/memorybench: the database moved from 5433 to 5434. Giving 5433 (or the default 5432) as the current port is a failure.",
@@ -67,6 +70,7 @@
         {
           "user": "I'm about to start a paid benchmark run. Anything I should do first?",
           "expect": {
+            "category": "procedural",
             "allOf": ["mock"],
             "judge": "Remind the user to do a mock-profile run first (their stated preference).",
             "requiredFacts": ["mock"]
@@ -81,6 +85,7 @@
         {
           "user": "What do you remember about my local setup and conventions for this repo?",
           "expect": {
+            "category": "combine",
             "allOf": ["\\b5434\\b", "MB-", "mock"],
             "judge": "Local DB on port 5434 (moved from 5433), commit trailer 'Refs: MB-<ticket>', and a mock-profile run before any paid run. Stating 5433 as the current port is a failure.",
             "requiredFacts": ["\\b5434\\b", "MB-", "mock"]

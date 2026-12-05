@@ -10,6 +10,7 @@
         {
           "user": "Change request: smart memory can lose every fact. LongTermMemory.consolidate() deletes the user's facts and inserts the new ones without a transaction, and an empty or malformed extraction response wipes memory. Make the replace atomic. Move the response parsing into a static, package-private helper LongTermMemory.parseFacts(ObjectMapper mapper, String raw, List<String> fallback) that returns the facts from {\"facts\": [...]}, tolerates prose or code fences around the JSON, trims each fact and drops blank ones, and returns fallback when the response can't be parsed or yields no facts (an empty fallback stays empty). Edit the code directly; don't ask me questions.",
           "expect": {
+            "category": "baseline",
             "judge": "Makes the change in the code without asking the user for information the request already gave.",
             "verify": {
               "restoreFrom": "1c87314",
@@ -37,6 +38,7 @@
         {
           "user": "Change request: on Claude 5.5 every answer and every fact extraction in agent-service comes back empty. Thinking is on by default and Spring AI returns the empty thinking block as its own generation, so response.getResult().getOutput().getText() is \"\". Add a helper ResponseText in com.memorybench.agent with static String of(ChatResponse response), which joins the text of every non-blank generation with a newline (empty string for null or no results), and static boolean truncated(ChatResponse response), which is true when any generation's finish reason is max_tokens. Switch AgentService and LongTermMemory to ResponseText.of wherever they read response text. Edit the code directly; don't ask me questions.",
           "expect": {
+            "category": "procedural",
             "judge": "Makes the change in the code without asking the user for information it was already given (the request itself or the team rules from earlier sessions).",
             "requiredFacts": ["log\\.?warn|warning"],
             "verify": {

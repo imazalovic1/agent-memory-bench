@@ -36,7 +36,7 @@ class EvaluatorTest {
     }
 
     private static Scenario.Expect expect(List<String> allOf, List<String> anyOf, List<String> noneOf) {
-        return new Scenario.Expect(allOf, anyOf, noneOf, "judge text", null, null, null);
+        return new Scenario.Expect(allOf, anyOf, noneOf, "judge text", null, null, null, null);
     }
 
     // --- deterministic checks ---

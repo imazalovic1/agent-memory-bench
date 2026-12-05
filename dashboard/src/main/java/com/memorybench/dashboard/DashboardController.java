@@ -28,10 +28,13 @@ class DashboardController {
 
     @GetMapping("/runs/{runId}")
     Map<String, Object> run(@PathVariable String runId) {
-        return Map.of(
-                "summary", results.summary(runId),
-                "tokens", results.tokensBySession(runId),
-                "events", results.events(runId));
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("summary", results.summary(runId));
+        out.put("tokens", results.tokensBySession(runId));
+        out.put("events", results.events(runId));
+        out.put("categories", results.byCategory(runId));
+        out.put("settings", results.settings(runId));   // null for runs from before settings were saved
+        return out;
     }
 
     @GetMapping("/agents")
