@@ -32,7 +32,7 @@ class ResultsRepository {
         if (exists && !columnsChecked) {
             for (String column : List.of("judge_error BOOLEAN", "facts_stored INT", "context_completeness TEXT",
                     "missing_facts TEXT", "stale_facts TEXT", "stored_completeness TEXT", "write_check TEXT",
-                    "write_check_failures TEXT", "num_turns INT", "cache_read_tokens INT", "cache_write_tokens INT")) {
+                    "write_check_failures TEXT", "verify_passed BOOLEAN", "verify_output TEXT", "verify_ms BIGINT", "num_turns INT", "cache_read_tokens INT", "cache_write_tokens INT")) {
                 jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS " + column);
             }
             columnsChecked = true;
@@ -95,6 +95,8 @@ class ResultsRepository {
                        count(*) FILTER (WHERE passed = false AND context_completeness IS NULL)       AS unclassified_fail,
                        count(write_check)                                                      AS write_checks,
                        count(*) FILTER (WHERE write_check = 'PASS')                            AS write_pass,
+                       count(verify_passed)                                                    AS verify_checks,
+                       count(*) FILTER (WHERE verify_passed)                                   AS verify_pass,
                        coalesce(sum(input_tokens)  FILTER (WHERE event_type = 'chat'), 0)       AS chat_in,
                        coalesce(sum(output_tokens) FILTER (WHERE event_type = 'chat'), 0)       AS chat_out,
                        coalesce(sum(input_tokens + output_tokens) FILTER (WHERE event_type = 'memory'), 0) AS memory_tokens,
@@ -130,7 +132,7 @@ class ResultsRepository {
                        input_tokens, output_tokens, cost_usd, latency_ms, scored, passed, asked_known, judge_error,
                        retrieved_facts, facts_stored, context_completeness, missing_facts, stale_facts,
                        stored_completeness, write_check, write_check_failures, failed_checks, judge_reason,
-                       question, answer, num_turns
+                       question, answer, num_turns, verify_passed, verify_output, verify_ms
                 FROM bench_event
                 WHERE run_id = ?
                 ORDER BY scenario, repetition, session_idx, turn_idx NULLS LAST, variant""", runId);

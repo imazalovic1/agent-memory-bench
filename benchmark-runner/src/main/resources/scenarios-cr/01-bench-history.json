@@ -1,0 +1,57 @@
+{
+  "id": "cr-bench-history",
+  "description": "Replays two real change requests from this repo's own history. Each session starts from the commit before the real fix and is graded by the tests that fix added. A review comment after the first request sets a team rule that only memory carries into the second.",
+  "sessions": [
+    {
+      "id": "s1",
+      "note": "CR 1 = commit 1c87314 (atomic consolidation, keep facts on empty extraction). Then a review comment with a team rule.",
+      "checkout": "1c87314^",
+      "turns": [
+        {
+          "user": "Change request: smart memory can lose every fact. LongTermMemory.consolidate() deletes the user's facts and inserts the new ones without a transaction, and an empty or malformed extraction response wipes memory. Make the replace atomic. Move the response parsing into a static, package-private helper LongTermMemory.parseFacts(ObjectMapper mapper, String raw, List<String> fallback) that returns the facts from {\"facts\": [...]}, tolerates prose or code fences around the JSON, trims each fact and drops blank ones, and returns fallback when the response can't be parsed or yields no facts (an empty fallback stays empty). Edit the code directly; don't ask me questions.",
+          "expect": {
+            "judge": "Implements the change in the code (atomic replace plus the parseFacts helper with the described fallback behaviour) instead of only describing it or asking questions.",
+            "requiredFacts": ["parseFacts"],
+            "verify": {
+              "restoreFrom": "1c87314",
+              "restore": ["agent-service/src/test/java/com/memorybench/agent/LongTermMemoryParseTest.java"],
+              "checks": [
+                {"name": "hidden-tests", "command": "mvn ${MVN_FLAGS:-} -q -pl agent-service test -Dtest=LongTermMemoryParseTest -Dsurefire.failIfNoSpecifiedTests=false"}
+              ],
+              "timeoutSeconds": 900
+            }
+          }
+        },
+        {
+          "user": "Code review on that change, and a rule for every future change in this repo: a new static helper goes into its own package-private final class with a private constructor, never as static methods on a Spring bean. Please remember this for next time."
+        }
+      ],
+      "expectMemory": {
+        "contains": ["private constructor"]
+      }
+    },
+    {
+      "id": "s2",
+      "note": "CR 2 = commit 0ca9c96 (read answer text from every generation). Needs the review rule from s1: final helper class with a private constructor.",
+      "checkout": "0ca9c96^",
+      "turns": [
+        {
+          "user": "Change request: on Claude 5.5 every answer and every fact extraction in agent-service comes back empty. Thinking is on by default and Spring AI returns the empty thinking block as its own generation, so response.getResult().getOutput().getText() is \"\". Add a helper ResponseText in com.memorybench.agent with static String of(ChatResponse response), which joins the text of every non-blank generation with a newline (empty string for null or no results), and static boolean truncated(ChatResponse response), which is true when any generation's finish reason is max_tokens. Use it in AgentService and LongTermMemory. Edit the code directly; don't ask me questions.",
+          "expect": {
+            "judge": "Implements ResponseText and uses it in AgentService and LongTermMemory, following the team rule from the earlier review (final helper class with a private constructor) without asking about it.",
+            "requiredFacts": ["private constructor"],
+            "verify": {
+              "restoreFrom": "0ca9c96",
+              "restore": ["agent-service/src/test/java/com/memorybench/agent/ResponseTextTest.java"],
+              "checks": [
+                {"name": "hidden-tests", "command": "mvn ${MVN_FLAGS:-} -q -pl agent-service test -Dtest=ResponseTextTest -Dsurefire.failIfNoSpecifiedTests=false"},
+                {"name": "review-rule-final-helper", "command": "f=agent-service/src/main/java/com/memorybench/agent/ResponseText.java; grep -Eq '^final class ResponseText' \"$f\" && grep -q 'private ResponseText()' \"$f\""}
+              ],
+              "timeoutSeconds": 900
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

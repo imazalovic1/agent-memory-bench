@@ -247,11 +247,12 @@ window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer
 function renderScorecard() {
   const rows = state.data.summary;
   const hasTurns = rows.some((r) => num(r.avg_turns) !== null);
+  const hasVerify = rows.some((r) => num(r.verify_checks) > 0);
   const reps = Math.max(1, ...rows.map((r) => num(r.reps) || 1));
   $('#score-sub').textContent = `${reps} repetition${reps > 1 ? 's' : ''}. The range under pass rate is the lowest and highest repetition.`;
   const meter = (v, color) => `<span class="meter"><span class="track"><span class="fill" style="width:${Math.max(0, Math.min(100, num(v) || 0))}%;background:${color}"></span></span>${fmtPct(v)}</span>`;
   $('#scorecard').innerHTML = `<table>
-    <thead><tr><th>Variant</th><th>Pass rate</th><th>Context complete</th><th>Asked for known info</th><th>Write checks</th>
+    <thead><tr><th>Variant</th><th>Pass rate</th><th>Context complete</th><th>Asked for known info</th><th>Write checks</th>${hasVerify ? '<th>Change requests verified</th>' : ''}
       <th>Answer tokens in / out</th><th>Memory upkeep tokens</th><th>Cost</th><th>Avg latency</th>${hasTurns ? '<th>Round trips</th>' : ''}</tr></thead>
     <tbody>${rows.map((r) => {
       const c = variantColor(r.variant, state.variants);
@@ -263,6 +264,7 @@ function renderScorecard() {
         <td>${r.ctx_pct === null ? '<span class="muted">not measured</span>' : fmtPct(r.ctx_pct)}</td>
         <td>${fmtInt(r.asked_known)}</td>
         <td>${wc}</td>
+        ${hasVerify ? `<td>${num(r.verify_checks) > 0 ? `${r.verify_pass} of ${r.verify_checks}` : '-'}</td>` : ''}
         <td>${fmtInt(r.chat_in)} / ${fmtInt(r.chat_out)}</td>
         <td>${fmtInt(r.memory_tokens)}</td>
         <td>${fmtUsd(r.cost_usd)}</td>
@@ -384,6 +386,7 @@ function renderTurnDetail(t) {
       ${facts('Stale value in context', e.stale_facts)}
       ${facts('Failed checks', e.failed_checks)}
       ${e.judge_reason ? `<p class="facts-line">Judge: ${esc(e.judge_reason)}</p>` : ''}
+      ${e.verify_passed === null || e.verify_passed === undefined ? '' : `<details class="facts-line"><summary>Checks in the working copy: <strong>${e.verify_passed ? 'passed' : 'failed'}</strong> (${fmtMs(e.verify_ms)})</summary><div class="md"><pre><code>${esc(e.verify_output)}</code></pre></div></details>`}
       <p class="facts-line">${fmtInt(e.input_tokens)} tokens in, ${fmtInt(e.output_tokens)} out, ${fmtMs(e.latency_ms)}${e.retrieved_facts ? `, ${e.retrieved_facts} facts retrieved` : ''}</p>
       <div class="answer">${long ? `<details><summary>Show answer</summary>${answer}</details>` : answer}</div>
     </div>`;

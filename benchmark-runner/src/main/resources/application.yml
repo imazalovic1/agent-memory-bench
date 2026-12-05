@@ -39,6 +39,8 @@ runner:
     hide-paths:
       - benchmark-runner/src/main/resources/cc-fixtures
       - benchmark-runner/src/main/resources/scenarios-cc
+      - benchmark-runner/src/main/resources/scenarios-cr
+      - benchmark-runner/src/test/java/com/memorybench/runner/ChangeRequestScenariosTest.java
       - benchmark-runner/src/test/java/com/memorybench/runner/ClaudeCodeAgentTest.java
       - benchmark-runner/src/test/java/com/memorybench/runner/ClaudeCodeScenariosTest.java
       - benchmark-runner/src/test/resources/claude-code

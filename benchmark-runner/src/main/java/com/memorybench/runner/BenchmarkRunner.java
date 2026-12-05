@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.ExitCodeGenerator;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,7 @@ import java.util.concurrent.Future;
  * Deployment), turns within a scenario run strictly in order.
  */
 @Component
+@ConditionalOnProperty(name = "runner.check-answer-key", havingValue = "false", matchIfMissing = true)
 class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
     private static final Logger log = LoggerFactory.getLogger(BenchmarkRunner.class);
@@ -44,7 +46,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
     @Override
     public void run(String... args) throws Exception {
         String runId = props.runId();
-        List<Scenario> scenarios = loadScenarios();
+        List<Scenario> scenarios = loadScenarios(mapper, props.scenarios());
         // A blank URL switches a variant off (e.g. the HTTP variants under the cc profile)
         Map<String, String> active = new TreeMap<>();
         props.agents().forEach((variant, url) -> {
@@ -110,6 +112,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
         for (int s = 0; s < scenario.sessions().size(); s++) {
             Scenario.Session session = scenario.sessions().get(s);
             List<String> thisSession = new ArrayList<>();
+            client.startSession(userId, session);
 
             for (int t = 0; t < session.turns().size(); t++) {
                 Scenario.Turn turn = session.turns().get(t);
@@ -118,10 +121,15 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                 Evaluator.Verdict v = null;
                 ContextCompleteness.Result ctx = null;
                 ContextCompleteness.Result stored = null;
+                Agent.VerifyResult vr = null;
                 if (turn.expect() != null) {
                     List<String> context = new ArrayList<>(earlierUserMessages);
                     context.addAll(thisSession);
                     v = evaluator.evaluate(turn.expect(), turn.user(), r.answer(), context);
+                    if (turn.expect().verify() != null) {
+                        vr = client.verify(userId, turn.expect().verify());
+                        v = withVerify(v, vr);
+                    }
                     List<String> required = turn.expect().requiredFacts();
                     if (required != null && !required.isEmpty()) {
                         ctx = ContextCompleteness.evaluate(required, turn.expect().staleFacts(), r.memoryContext());
@@ -135,11 +143,12 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                         }
                     }
                     String outcome = v.passed() == null ? "JUDGE_ERROR" : v.passed() ? "PASS" : "FAIL";
-                    log.info("[{}] {} {} turn {}: {} {} ctx={}{}{} stored={}", variant, scenario.id(), session.id(), t,
+                    log.info("[{}] {} {} turn {}: {} {} ctx={}{}{} stored={}{}", variant, scenario.id(), session.id(), t,
                             outcome, v.failedChecks(), ctx == null ? "-" : ctx.label(),
                             ctx == null || ctx.missingFacts().isEmpty() ? "" : " missing=" + ctx.missingFacts(),
                             ctx == null || ctx.staleFacts().isEmpty() ? "" : " stale=" + ctx.staleFacts(),
-                            stored == null ? "-" : stored.label());
+                            stored == null ? "-" : stored.label(),
+                            vr == null ? "" : " verify=" + (vr.passed() ? "PASS" : "FAIL " + vr.failedChecks()));
                 }
 
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), t,
@@ -156,7 +165,9 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                         null, null,
                         v == null ? null : String.join("; ", v.failedChecks()),
                         v == null ? null : v.reason(), turn.user(), r.answer(),
-                        r.numTurns(), r.cacheReadTokens(), r.cacheWriteTokens()));
+                        r.numTurns(), r.cacheReadTokens(), r.cacheWriteTokens(),
+                        vr == null ? null : vr.passed(), vr == null ? null : vr.output(),
+                        vr == null ? null : vr.latencyMs()));
 
                 thisSession.add(turn.user());
             }
@@ -178,14 +189,14 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                         props.cost(m.model(), m.inputTokens(), m.outputTokens()), m.latencyMs(),
                         false, null, null, null, null, m.factsStored(), null, null, null, null,
                         wc == null ? null : wc.label(), wc == null ? null : joinOrNull(wc.failures()),
-                        null, null, null, null, null, null, null));
+                        null, null, null, null, null, null, null, null, null, null));
             }
             earlierUserMessages.addAll(thisSession);
         }
     }
 
-    private List<Scenario> loadScenarios() throws Exception {
-        Resource[] resources = new PathMatchingResourcePatternResolver().getResources(props.scenarios());
+    static List<Scenario> loadScenarios(ObjectMapper mapper, String pattern) throws Exception {
+        Resource[] resources = new PathMatchingResourcePatternResolver().getResources(pattern);
         List<Scenario> scenarios = new ArrayList<>();
         for (Resource r : resources) {
             try (InputStream in = r.getInputStream()) {
@@ -194,28 +205,30 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
         }
         scenarios.sort(Comparator.comparing(Scenario::id));
         if (scenarios.isEmpty()) {
-            throw new IllegalStateException("No scenarios found at " + props.scenarios());
+            throw new IllegalStateException("No scenarios found at " + pattern);
         }
         return scenarios;
     }
 
     private void printReport(String runId) {
         StringBuilder sb = new StringBuilder("\n\n=== RESULTS run=").append(runId).append(" ===\n");
-        String format = "%-8s %4s %7s %7s %6s %6s %5s %6s %6s %6s %6s %6s %7s %6s %7s %6s %7s %10s %9s %9s %10s %9s %6s%n";
+        String format = "%-8s %4s %7s %7s %6s %6s %5s %6s %6s %6s %6s %6s %7s %6s %7s %6s %7s %7s %10s %9s %9s %10s %9s %6s%n";
         sb.append(String.format(format, "variant", "reps", "scored", "pass%", "min%", "max%", "sd",
-                "errors", "asked", "ctx%", "stale", "mem_f", "write_f", "read_f", "stale_f", "ans_f", "wr_chk",
+                "errors", "asked", "ctx%", "stale", "mem_f", "write_f", "read_f", "stale_f", "ans_f", "wr_chk", "verify",
                 "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms", "turns"));
         for (Map<String, Object> row : store.summary(runId)) {
             boolean hasStore = ((Number) row.get("store_checked")).longValue() > 0;
             Object writeChecks = ((Number) row.get("write_checks")).longValue() == 0 ? "-"
                     : row.get("write_pass") + "/" + row.get("write_checks");
+            Object verifyCol = ((Number) row.get("verify_checks")).longValue() == 0 ? "-"
+                    : row.get("verify_pass") + "/" + row.get("verify_checks");
             sb.append(String.format(format,
                     row.get("variant"), cell(row, "reps"), row.get("scored_turns"), cell(row, "pass_pct"),
                     cell(row, "min_pct"), cell(row, "max_pct"), cell(row, "sd_pct"),
                     row.get("judge_errors"), row.get("asked_known"),
                     cell(row, "ctx_pct"), row.get("stale_ctx"), row.get("mem_fail"),
                     hasStore ? row.get("write_fail") : "-", hasStore ? row.get("read_fail") : "-",
-                    row.get("stale_fail"), row.get("ans_fail"), writeChecks,
+                    row.get("stale_fail"), row.get("ans_fail"), writeChecks, verifyCol,
                     row.get("chat_in"), row.get("chat_out"), row.get("memory_tokens"),
                     row.get("cost_usd"), row.get("avg_latency_ms"), cell(row, "avg_turns")));
         }
@@ -225,6 +238,7 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
         sb.append("Failed turns: mem_f (a needed fact missing from context) = write_f (it was never stored) "
                 + "+ read_f (stored, not retrieved); stale_f (facts there, plus a stale one); ans_f (clean context, "
                 + "answer still wrong). wr_chk: end-of-session store checks passed. '-' = variant has no store.\n");
+        sb.append("verify: change requests whose checks (hidden tests, conventions) passed in the agent's working copy.\n");
 
         sb.append("\nAvg input tokens per request, by session:\n");
         Map<Object, Map<Object, Object>> pivot = new TreeMap<>();
@@ -243,6 +257,23 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
             sb.append('\n');
         });
         log.info(sb.toString());
+    }
+
+    /**
+     * A change request passes only if its checks pass too. A failed check fails the turn even when the judge
+     * errored; passing checks leave a judge error as unknown.
+     */
+    static Evaluator.Verdict withVerify(Evaluator.Verdict v, Agent.VerifyResult vr) {
+        List<String> failed = new ArrayList<>(v.failedChecks());
+        Boolean passed = v.passed();
+        if (vr == null) {
+            failed.add("verify:unsupported");
+            passed = false;
+        } else if (!vr.passed()) {
+            vr.failedChecks().forEach(name -> failed.add("verify:" + name));
+            passed = false;
+        }
+        return new Evaluator.Verdict(passed, v.askedForKnownInfo(), v.reason(), failed, v.judgeError());
     }
 
     private static String joinOrNull(List<String> items) {

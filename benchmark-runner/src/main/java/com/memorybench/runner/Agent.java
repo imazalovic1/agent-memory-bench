@@ -39,6 +39,22 @@ interface Agent {
         return null;
     }
 
+    /** Result of a change request's verify commands. */
+    record VerifyResult(boolean passed, List<String> failedChecks, String output, long latencyMs) {
+    }
+
+    /** Called before the first turn of every session, e.g. to reset the working copy to the session's commit. */
+    default void startSession(String userId, Scenario.Session session) {
+    }
+
+    /**
+     * Runs a change request's checks in the agent's working copy. Null means the agent has no working copy
+     * (the HTTP agents), and the turn fails with "verify:unsupported".
+     */
+    default VerifyResult verify(String userId, Scenario.Verify verify) {
+        return null;
+    }
+
     /** Called after each scenario run to release resources (worktrees etc.). */
     default void finish(String userId) {
     }

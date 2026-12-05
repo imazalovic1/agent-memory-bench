@@ -207,6 +207,33 @@ Both arms use the same plugins, hooks, model and effort. `--bare` isn't used, be
 - Command: `make cc-bench JAVA=<java 21+> LOCAL_DB_PORT=<port>`.
 - Cleanup: Claude Code keeps a transcript per worktree in `~/.claude/projects/`. `make cc-clean` removes those `cc-bench-*` folders.
 
+### Change-request replay (real projects)
+
+For a real codebase, regex checks on chat answers aren't enough. Replay real change requests from the project's git history and grade what the agent actually changed.
+
+- **A session per request.** `"checkout": "<commit before the fix>"` resets the working copy to that commit before the session, so every request starts from the code as it really was and only memory carries over.
+- **No peeking at the future.** Replay sessions don't use a git worktree. The runner `git init`s a fresh repo and fetches one commit at a time, so only that commit's ancestors exist and `git log --all` can't show the real fix. `ReplayWorkspaceTest` pins this.
+- **Graded by outcome.** A turn's `expect.verify` runs shell commands in the agent's working copy after it answers:
+  - `restoreFrom` + `restore` copy the tests the real fix added into the working copy just for the checks, then remove them again.
+  - `checks` are commands that must exit 0: the hidden tests, plus team conventions (grep, a linter, an architecture test).
+  - A failed check fails the turn (`verify:<name>` in `failed_checks`). The report and the dashboard show `verify` as passed/total.
+- **Memory in the loop.** Put review feedback or decisions after one request, and give a later request a check that needs them. The example `scenarios-cr/01-bench-history.json` replays two real commits of this repo. A review comment in session 1 sets a rule ("final helper class with a private constructor") that the session-2 request doesn't restate.
+- **Answer-key check first.** `make cr-check` runs every verify twice without calling Claude: at the base commit, where it must fail, and at the solution commit, where it must pass. It catches hidden tests that don't test the change, as well as broken commands.
+
+```bash
+# commands run with your environment, so set what the project's build needs
+export JAVA_HOME=... MVN_FLAGS="-s ~/empty-settings.xml -o"
+make cr-check  JAVA=$JAVA_HOME/bin/java LOCAL_DB_PORT=5433
+make cr-bench  JAVA=$JAVA_HOME/bin/java LOCAL_DB_PORT=5433     # cc-mem vs cc-nomem, on your subscription
+# another project:
+CC_REPO=/path/to/project CR_SCENARIOS='file:/path/to/scenarios/*.json' make cr-check ...
+```
+
+Writing a good change request takes three things:
+- The ticket text must name the interfaces the hidden tests call (class, method, signature). Otherwise a correct solution with different names fails.
+- The ticket must not restate what memory should supply.
+- Pick 10–20 requests and run 3 or more repetitions. One request is 5–10 points of pass rate.
+
 **Pointing it at another project:**
 1. Set `CC_REPO` to that repo.
 2. Write a fixture (`cc-fixtures/<name>/CLAUDE.md` + `memory/`) and a scenario with `"memoryFixture": "<name>"`.

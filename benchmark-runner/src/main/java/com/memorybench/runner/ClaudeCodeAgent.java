@@ -30,7 +30,8 @@ import java.util.stream.Stream;
  *       (seeded from the scenario's fixture, or empty) so the user's real memory is never touched</li>
  *   <li>{@code claude-code:nomem}: CLAUDE_CODE_DISABLE_AUTO_MEMORY and CLAUDE_CODE_DISABLE_CLAUDE_MDS set</li>
  * </ul>
- * Every scenario run works in its own git worktree of the repo's HEAD. Turns in one session use --resume;
+ * Every scenario run works in its own git worktree of the repo's HEAD, or, for change-request scenarios, in a
+ * {@link ReplayWorkspace} that holds only the history up to each session's commit. Turns in one session use --resume;
  * a new session is a new process, so only memory carries over. ANTHROPIC_API_KEY is removed from the
  * child environment so calls go through the user's Claude subscription login.
  */
@@ -80,6 +81,8 @@ class ClaudeCodeAgent implements Agent {
         final Map<String, String> cliSessions = new HashMap<>();
         final List<String> sessionHistory = new ArrayList<>();
         String lastModel;
+        /** Set for change-request scenarios: a history-limited working copy instead of a git worktree. */
+        ReplayWorkspace replay;
 
         Run(Path root) {
             this.root = root;
@@ -114,8 +117,14 @@ class ClaudeCodeAgent implements Agent {
             exec(List.of("git", "-C", props.repo(), "worktree", "prune"));
             Files.createDirectories(root);
             Run run = new Run(root);
-            exec(List.of("git", "-C", props.repo(), "worktree", "add", "--detach", run.worktree.toString(), "HEAD"));
-            hideAnswerKey(run.worktree);
+            if (scenario.sessions().stream().anyMatch(s -> s.checkout() != null)) {
+                // change-request replay: each session checks out its own commit (see startSession)
+                run.replay = new ReplayWorkspace(run.worktree, props.repo(), props.hidePaths());
+                run.replay.init();
+            } else {
+                exec(List.of("git", "-C", props.repo(), "worktree", "add", "--detach", run.worktree.toString(), "HEAD"));
+                hideAnswerKey(run.worktree);
+            }
             Files.createDirectories(run.memoryDir);
             if (withMemory && scenario.memoryFixture() != null) {
                 seedMemory(scenario.memoryFixture(), run.worktree, run.memoryDir);
@@ -172,6 +181,47 @@ class ClaudeCodeAgent implements Agent {
         return new EndSessionResult(mode(), run.lastModel, 0, 0, 0, stored);
     }
 
+    /**
+     * Change-request replay: resets the working copy to the session's commit, so every request starts from the
+     * code as it really was and only memory carries over. The CLAUDE.md in the working copy is memory too
+     * (seeded, or written by Claude Code), so cc-mem keeps it across the reset.
+     */
+    @Override
+    public void startSession(String userId, Scenario.Session session) {
+        Run run = runs.get(userId);
+        if (run == null || session.checkout() == null) {
+            return;
+        }
+        if (run.replay == null) {
+            throw new IllegalStateException("session " + session.id() + " has a checkout but the run is not a replay");
+        }
+        Path claudeMd = run.worktree.resolve("CLAUDE.md");
+        try {
+            byte[] kept = withMemory && Files.isRegularFile(claudeMd) ? Files.readAllBytes(claudeMd) : null;
+            run.replay.checkout(session.checkout());
+            if (kept != null) {
+                Files.write(claudeMd, kept);
+            }
+            log.info("[{}] {} session {} at {}", mode(), userId, session.id(), session.checkout());
+        } catch (IOException e) {
+            throw new IllegalStateException("could not check out " + session.checkout() + " for " + userId, e);
+        }
+    }
+
+    @Override
+    public VerifyResult verify(String userId, Scenario.Verify verify) {
+        Run run = runs.get(userId);
+        if (run == null || run.replay == null) {
+            throw new IllegalStateException("verify needs a change-request scenario (sessions with checkout)");
+        }
+        try {
+            ReplayWorkspace.Result r = run.replay.verify(verify, environment(System.getenv()), props.timeout());
+            return new VerifyResult(r.passed(), r.failedChecks(), r.output(), r.latencyMs());
+        } catch (IOException e) {
+            return new VerifyResult(false, List.of("error"), e.getMessage(), 0);
+        }
+    }
+
     /** CLAUDE.md and every memory file, one entry each (cc-mem only). */
     @Override
     public List<String> storedFacts(String userId) {
@@ -200,7 +250,11 @@ class ClaudeCodeAgent implements Agent {
             return;
         }
         try {
-            exec(List.of("git", "-C", props.repo(), "worktree", "remove", "--force", run.worktree.toString()));
+            if (run.replay != null) {
+                deleteRecursively(run.worktree);   // a plain repo of our own, not a worktree of the source
+            } else {
+                exec(List.of("git", "-C", props.repo(), "worktree", "remove", "--force", run.worktree.toString()));
+            }
         } catch (IOException e) {
             log.warn("could not remove worktree {}: {}", run.worktree, e.getMessage());
         }

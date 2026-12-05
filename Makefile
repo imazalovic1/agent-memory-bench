@@ -5,7 +5,7 @@ DB_USER   ?= memorybench
 DB_PASSWORD ?= memorybench
 
 .PHONY: cluster build load secret deploy status bench logs results facts port-forward clean cc-bench cc-clean \
-        agents-local agents-stop dashboard
+        agents-local agents-stop dashboard cr-check cr-bench
 
 # Claude Code memory benchmark (runs locally, not in Kubernetes)
 JAVA          ?= java
@@ -105,6 +105,22 @@ agents-stop:        ## Stop the agents started by agents-local
 dashboard:          ## Results + live chat UI on http://localhost:8090 (reads the local DB)
 	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
 	$(JAVA) -jar dashboard/target/dashboard-0.1.0-SNAPSHOT.jar
+
+# Change-request replay (Claude Code arms). CC_REPO is the project, CR_SCENARIOS its scenario files.
+# The verify commands run with this shell's environment: set JAVA_HOME, MVN_FLAGS etc. as the project needs.
+CR_SCENARIOS ?= classpath*:scenarios-cr/*.json
+
+cr-check:           ## Validate change requests without Claude: checks must fail at the base commit and pass at the solution
+	@test -f .env && set -a && . ./.env && set +a; \
+	SPRING_PROFILES_ACTIVE=cc SCENARIOS='$(CR_SCENARIOS)' RUNNER_CHECK_ANSWER_KEY=true RUN_ID=cr-check-$(RUN_ID) \
+	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
+	$(JAVA) -jar benchmark-runner/target/benchmark-runner-*.jar
+
+cr-bench:           ## Replay change requests with vs without Claude Code memory (uses your subscription)
+	@test -f .env && set -a && . ./.env && set +a; \
+	SPRING_PROFILES_ACTIVE=cc SCENARIOS='$(CR_SCENARIOS)' RUN_ID=cr-$(RUN_ID) \
+	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
+	$(JAVA) -jar benchmark-runner/target/benchmark-runner-*.jar
 
 cc-clean:           ## Delete the transcripts Claude Code kept for benchmark worktrees (~/.claude/projects/*cc-bench-*)
 	rm -rf $(HOME)/.claude/projects/*cc-bench-*
