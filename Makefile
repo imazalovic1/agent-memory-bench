@@ -112,13 +112,13 @@ CR_SCENARIOS ?= classpath*:scenarios-cr/*.json
 
 cr-check:           ## Validate change requests without Claude: checks must fail at the base commit and pass at the solution
 	@test -f .env && set -a && . ./.env && set +a; \
-	SPRING_PROFILES_ACTIVE=cc SCENARIOS='$(CR_SCENARIOS)' RUNNER_CHECK_ANSWER_KEY=true RUN_ID=cr-check-$(RUN_ID) \
+	SPRING_PROFILES_ACTIVE=cc,cr SCENARIOS='$(CR_SCENARIOS)' RUNNER_CHECK_ANSWER_KEY=true RUN_ID=cr-check-$(RUN_ID) \
 	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
 	$(JAVA) -jar benchmark-runner/target/benchmark-runner-*.jar
 
 cr-bench:           ## Replay change requests with vs without Claude Code memory (uses your subscription)
 	@test -f .env && set -a && . ./.env && set +a; \
-	SPRING_PROFILES_ACTIVE=cc SCENARIOS='$(CR_SCENARIOS)' RUN_ID=cr-$(RUN_ID) \
+	SPRING_PROFILES_ACTIVE=cc,cr SCENARIOS='$(CR_SCENARIOS)' RUN_ID=cr-$(RUN_ID) \
 	DB_URL=jdbc:postgresql://localhost:$(LOCAL_DB_PORT)/memorybench \
 	$(JAVA) -jar benchmark-runner/target/benchmark-runner-*.jar
 

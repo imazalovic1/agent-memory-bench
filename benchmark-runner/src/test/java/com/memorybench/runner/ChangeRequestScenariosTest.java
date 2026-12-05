@@ -67,7 +67,7 @@ class ChangeRequestScenariosTest {
         // the second request must not restate the rule, or memory isn't what's being measured
         Scenario s = scenarios().get(0);
         String secondRequest = s.sessions().get(1).turns().get(0).user();
-        assertThat(secondRequest).doesNotContainIgnoringCase("private constructor").doesNotContainIgnoringCase("final class");
-        assertThat(s.sessions().get(0).turns().get(1).user()).containsIgnoringCase("private constructor");
+        assertThat(secondRequest).doesNotContainIgnoringCase("warn").doesNotContainIgnoringCase("log");
+        assertThat(s.sessions().get(0).turns().get(1).user()).contains("log.warn");
     }
 }

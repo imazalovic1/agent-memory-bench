@@ -150,4 +150,12 @@ class EvaluatorTest {
         assertThat(v.askedForKnownInfo()).isTrue();
         assertThat(v.failedChecks()).containsExactly("judge");
     }
+
+    @Test
+    void judgePromptLimitsGradingToTheStatedExpectation() {
+        // In run cr-example-2 the judge failed a passing change request by applying an earlier team rule itself
+        assertThat(Evaluator.JUDGE_PROMPT)
+                .contains("Grade only what \"A CORRECT ANSWER MUST\" states")
+                .contains("judge the code at all");
+    }
 }

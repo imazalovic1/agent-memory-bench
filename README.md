@@ -218,11 +218,14 @@ For a real codebase, regex checks on chat answers aren't enough. Replay real cha
   - `checks` are commands that must exit 0: the hidden tests, plus team conventions (grep, a linter, an architecture test).
   - A failed check fails the turn (`verify:<name>` in `failed_checks`). The report and the dashboard show `verify` as passed/total.
 - **Memory in the loop.** Put review feedback or decisions after one request, and give a later request a check that needs them. The example `scenarios-cr/01-bench-history.json` replays two real commits of this repo. A review comment in session 1 sets a rule ("final helper class with a private constructor") that the session-2 request doesn't restate.
+- **The agent can build and test.** The `cr` profile (the Make targets use `cc,cr`) pre-approves `mvn compile` / `mvn test` in both arms, so the agent can check its own change like a developer would. Everything else stays as in `cc`.
+- **Rules must not be guessable.** In the first version of the example, the rule was "final helper class with a private constructor", and the no-memory arm followed it anyway, out of normal Java habit. A rule that tests memory has to be one a newcomer would get wrong. The example now uses "degraded paths must `log.warn`", and the s2 request doesn't ask for any warning.
 - **Answer-key check first.** `make cr-check` runs every verify twice without calling Claude: at the base commit, where it must fail, and at the solution commit, where it must pass. It catches hidden tests that don't test the change, as well as broken commands.
 
 ```bash
-# commands run with your environment, so set what the project's build needs
-export JAVA_HOME=... MVN_FLAGS="-s ~/empty-settings.xml -o"
+# commands run with your environment, so set what the project's build needs.
+# Maven 3.9+ reads MAVEN_ARGS, which reaches both the verify commands and the agent's own builds.
+export JAVA_HOME=... MAVEN_ARGS="-s ~/empty-settings.xml -o"
 make cr-check  JAVA=$JAVA_HOME/bin/java LOCAL_DB_PORT=5433
 make cr-bench  JAVA=$JAVA_HOME/bin/java LOCAL_DB_PORT=5433     # cc-mem vs cc-nomem, on your subscription
 # another project:

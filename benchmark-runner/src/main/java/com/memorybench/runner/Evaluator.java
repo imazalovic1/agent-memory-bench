@@ -25,7 +25,7 @@ class Evaluator {
 
     private static final Logger log = LoggerFactory.getLogger(Evaluator.class);
 
-    private static final String JUDGE_PROMPT = """
+    static final String JUDGE_PROMPT = """
             You are grading an AI assistant in a benchmark about long-term memory.
             You get: everything the user told the assistant in EARLIER sessions (ground truth),
             the CURRENT question, what a correct answer must do, and the assistant's ANSWER.
@@ -35,6 +35,11 @@ class Evaluator {
               (including later corrections overriding earlier statements)?
             - askedForKnownInfo: did the assistant ask the user for information that the user
               had already provided in earlier sessions?
+
+            Grade only what "A CORRECT ANSWER MUST" states. The earlier messages tell you what the user
+            said, not extra criteria: don't fail an answer for breaking a rule or convention from them
+            unless the expectation names it. When the turn says the code is checked separately, don't
+            judge the code at all.
 
             Respond with JSON only, no prose, no code fences:
             {"pass": true|false, "askedForKnownInfo": true|false, "reason": "<one sentence>"}
@@ -81,7 +86,11 @@ class Evaluator {
                     failed, false);
         }
 
-        JudgeResult jr = askJudge(expect.judge(), question, text, earlierUserMessages);
+        // Change requests: tests and convention checks grade the code, so the judge must not grade it too
+        String expectation = expect.verify() == null ? expect.judge() : expect.judge()
+                + "\n(The code is checked separately by tests and convention checks in the working copy. "
+                + "Judge only this expectation, not the code.)";
+        JudgeResult jr = askJudge(expectation, question, text, earlierUserMessages);
         if (jr == null) {
             // A judge outage must not look like the agent failing: regex failures still fail, otherwise unknown
             failed.add("judge-error");

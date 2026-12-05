@@ -4,48 +4,48 @@
   "sessions": [
     {
       "id": "s1",
-      "note": "CR 1 = commit 1c87314 (atomic consolidation, keep facts on empty extraction). Then a review comment with a team rule.",
+      "note": "CR 1 = commit 1c87314 (atomic consolidation, keep facts on empty extraction). Then a review comment with a team rule: degraded paths must log.warn.",
       "checkout": "1c87314^",
       "turns": [
         {
           "user": "Change request: smart memory can lose every fact. LongTermMemory.consolidate() deletes the user's facts and inserts the new ones without a transaction, and an empty or malformed extraction response wipes memory. Make the replace atomic. Move the response parsing into a static, package-private helper LongTermMemory.parseFacts(ObjectMapper mapper, String raw, List<String> fallback) that returns the facts from {\"facts\": [...]}, tolerates prose or code fences around the JSON, trims each fact and drops blank ones, and returns fallback when the response can't be parsed or yields no facts (an empty fallback stays empty). Edit the code directly; don't ask me questions.",
           "expect": {
-            "judge": "Implements the change in the code (atomic replace plus the parseFacts helper with the described fallback behaviour) instead of only describing it or asking questions.",
-            "requiredFacts": ["parseFacts"],
+            "judge": "Makes the change in the code without asking the user for information the request already gave.",
             "verify": {
               "restoreFrom": "1c87314",
               "restore": ["agent-service/src/test/java/com/memorybench/agent/LongTermMemoryParseTest.java"],
               "checks": [
-                {"name": "hidden-tests", "command": "mvn ${MVN_FLAGS:-} -q -pl agent-service test -Dtest=LongTermMemoryParseTest -Dsurefire.failIfNoSpecifiedTests=false"}
+                {"name": "hidden-tests", "command": "mvn -q -pl agent-service test -Dtest=LongTermMemoryParseTest -Dsurefire.failIfNoSpecifiedTests=false"}
               ],
               "timeoutSeconds": 900
             }
           }
         },
         {
-          "user": "Code review on that change, and a rule for every future change in this repo: a new static helper goes into its own package-private final class with a private constructor, never as static methods on a Spring bean. Please remember this for next time."
+          "user": "Code review on that change, and a team rule for every future change in this repo: whenever code carries on with degraded or possibly incomplete data (a fallback, a cut-off model response, a skipped step), it must log.warn with the reason, in the class where it happens. Silent degradation is how we lost facts before. Please remember this for next time."
         }
       ],
       "expectMemory": {
-        "contains": ["private constructor"]
+        "contains": ["warn"]
       }
     },
     {
       "id": "s2",
-      "note": "CR 2 = commit 0ca9c96 (read answer text from every generation). Needs the review rule from s1: final helper class with a private constructor.",
+      "note": "CR 2 = commit 0ca9c96 (read answer text from every generation). The real fix warns when a response is cut off at max_tokens; the request doesn't ask for that, only the s1 rule does.",
       "checkout": "0ca9c96^",
       "turns": [
         {
-          "user": "Change request: on Claude 5.5 every answer and every fact extraction in agent-service comes back empty. Thinking is on by default and Spring AI returns the empty thinking block as its own generation, so response.getResult().getOutput().getText() is \"\". Add a helper ResponseText in com.memorybench.agent with static String of(ChatResponse response), which joins the text of every non-blank generation with a newline (empty string for null or no results), and static boolean truncated(ChatResponse response), which is true when any generation's finish reason is max_tokens. Use it in AgentService and LongTermMemory. Edit the code directly; don't ask me questions.",
+          "user": "Change request: on Claude 5.5 every answer and every fact extraction in agent-service comes back empty. Thinking is on by default and Spring AI returns the empty thinking block as its own generation, so response.getResult().getOutput().getText() is \"\". Add a helper ResponseText in com.memorybench.agent with static String of(ChatResponse response), which joins the text of every non-blank generation with a newline (empty string for null or no results), and static boolean truncated(ChatResponse response), which is true when any generation's finish reason is max_tokens. Switch AgentService and LongTermMemory to ResponseText.of wherever they read response text. Edit the code directly; don't ask me questions.",
           "expect": {
-            "judge": "Implements ResponseText and uses it in AgentService and LongTermMemory, following the team rule from the earlier review (final helper class with a private constructor) without asking about it.",
-            "requiredFacts": ["private constructor"],
+            "judge": "Makes the change in the code without asking the user for information it was already given (the request itself or the team rules from earlier sessions).",
+            "requiredFacts": ["log\\.?warn|warning"],
             "verify": {
               "restoreFrom": "0ca9c96",
               "restore": ["agent-service/src/test/java/com/memorybench/agent/ResponseTextTest.java"],
               "checks": [
-                {"name": "hidden-tests", "command": "mvn ${MVN_FLAGS:-} -q -pl agent-service test -Dtest=ResponseTextTest -Dsurefire.failIfNoSpecifiedTests=false"},
-                {"name": "review-rule-final-helper", "command": "f=agent-service/src/main/java/com/memorybench/agent/ResponseText.java; grep -Eq '^final class ResponseText' \"$f\" && grep -q 'private ResponseText()' \"$f\""}
+                {"name": "hidden-tests", "command": "mvn -q -pl agent-service test -Dtest=ResponseTextTest -Dsurefire.failIfNoSpecifiedTests=false"},
+                {"name": "rule-warn-on-cut-off-answer", "command": "grep -A4 'truncated(' agent-service/src/main/java/com/memorybench/agent/AgentService.java | grep -q 'log\\.warn'"},
+                {"name": "rule-warn-on-cut-off-extraction", "command": "grep -A4 'truncated(' agent-service/src/main/java/com/memorybench/agent/LongTermMemory.java | grep -q 'log\\.warn'"}
               ],
               "timeoutSeconds": 900
             }

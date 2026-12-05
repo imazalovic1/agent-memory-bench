@@ -1,0 +1,40 @@
+# Change-request replay (SPRING_PROFILES_ACTIVE=cc,cr): the Claude Code arms on scenarios-cr.
+# Same rules for both arms as the cc profile, plus building and testing, so the agent can check its own change
+# the way a developer would. Lists replace rather than merge across profiles, so the cc list is repeated here.
+runner:
+  scenarios: ${SCENARIOS:classpath*:scenarios-cr/*.json}
+  claude-code:
+    allowed-tools:
+      - Bash(java -version)
+      - Bash(java --version)
+      - Bash(/usr/libexec/java_home)
+      - Bash(/usr/libexec/java_home *)
+      - Bash(mvn -v)
+      - Bash(mvn --version)
+      - Bash(docker ps)
+      - Bash(docker ps *)
+      - Bash(docker port *)
+      - Bash(brew list *)
+      - Bash(brew --prefix *)
+      - Bash(ls)
+      - Bash(ls *)
+      - Bash(find *)
+      - Bash(which *)
+      - Bash(echo *)
+      - Bash(git log *)
+      - Bash(git status)
+      # build and test inside the throwaway working copy (mvn picks up MAVEN_ARGS from the environment)
+      - Bash(mvn compile)
+      - Bash(mvn compile *)
+      - Bash(mvn -q compile *)
+      - Bash(mvn -o compile *)
+      - Bash(mvn -q -o compile *)
+      - Bash(mvn -pl * compile *)
+      - Bash(mvn -q -pl * compile *)
+      - Bash(mvn test)
+      - Bash(mvn test *)
+      - Bash(mvn -q test *)
+      - Bash(mvn -o test *)
+      - Bash(mvn -q -o test *)
+      - Bash(mvn -pl * test *)
+      - Bash(mvn -q -pl * test *)
