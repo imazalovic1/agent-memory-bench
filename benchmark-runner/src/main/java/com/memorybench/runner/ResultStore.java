@@ -18,7 +18,8 @@ class ResultStore {
                  String model, int inputTokens, int outputTokens, double costUsd, long latencyMs,
                  boolean scored, Boolean passed, Boolean askedKnown, Boolean judgeError,
                  Integer retrievedFacts, Integer factsStored,
-                 String contextCompleteness, String missingFacts,
+                 String contextCompleteness, String missingFacts, String staleFacts, String storedCompleteness,
+                 String writeCheck, String writeCheckFailures,
                  String failedChecks, String judgeReason, String question, String answer,
                  Integer numTurns, Integer cacheReadTokens, Integer cacheWriteTokens) {
     }
@@ -51,6 +52,10 @@ class ResultStore {
                     facts_stored    INT,                    -- memory rows: facts kept after consolidation
                     context_completeness TEXT,              -- scored rows: COMPLETE | PARTIAL | INSUFFICIENT
                     missing_facts   TEXT,                   -- requiredFacts patterns absent from the context
+                    stale_facts     TEXT,                   -- staleFacts patterns present in the context
+                    stored_completeness TEXT,               -- scored rows: requiredFacts vs the store (+ session)
+                    write_check     TEXT,                   -- memory rows: PASS | FAIL of expectMemory
+                    write_check_failures TEXT,
                     num_turns       INT,                    -- Claude Code: model round trips in this answer
                     cache_read_tokens  INT,                 -- Claude Code: part of input_tokens read from cache
                     cache_write_tokens INT,                 -- Claude Code: part of input_tokens written to cache
@@ -68,6 +73,10 @@ class ResultStore {
         jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS num_turns INT");
         jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS cache_read_tokens INT");
         jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS cache_write_tokens INT");
+        jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS stale_facts TEXT");
+        jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS stored_completeness TEXT");
+        jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS write_check TEXT");
+        jdbc.execute("ALTER TABLE bench_event ADD COLUMN IF NOT EXISTS write_check_failures TEXT");
         jdbc.execute("CREATE INDEX IF NOT EXISTS bench_event_run_idx ON bench_event (run_id, variant)");
     }
 
@@ -76,13 +85,15 @@ class ResultStore {
                         INSERT INTO bench_event (run_id, variant, scenario, repetition, session_idx, session_id,
                             turn_idx, event_type, model, input_tokens, output_tokens, cost_usd, latency_ms,
                             scored, passed, asked_known, judge_error, retrieved_facts, facts_stored,
-                            context_completeness, missing_facts, failed_checks, judge_reason, question, answer,
+                            context_completeness, missing_facts, stale_facts, stored_completeness,
+                            write_check, write_check_failures, failed_checks, judge_reason, question, answer,
                             num_turns, cache_read_tokens, cache_write_tokens)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 e.runId(), e.variant(), e.scenario(), e.repetition(), e.sessionIdx(), e.sessionId(),
                 e.turnIdx(), e.eventType(), e.model(), e.inputTokens(), e.outputTokens(), e.costUsd(),
                 e.latencyMs(), e.scored(), e.passed(), e.askedKnown(), e.judgeError(), e.retrievedFacts(),
-                e.factsStored(), e.contextCompleteness(), e.missingFacts(), e.failedChecks(), e.judgeReason(),
+                e.factsStored(), e.contextCompleteness(), e.missingFacts(), e.staleFacts(), e.storedCompleteness(),
+                e.writeCheck(), e.writeCheckFailures(), e.failedChecks(), e.judgeReason(),
                 e.question(), e.answer(), e.numTurns(), e.cacheReadTokens(), e.cacheWriteTokens());
     }
 
@@ -116,11 +127,23 @@ class ResultStore {
                                                                                              AS pass_pct,
                        count(*) FILTER (WHERE judge_error)                                   AS judge_errors,
                        count(*) FILTER (WHERE asked_known)                                   AS asked_known,
-                       round(100.0 * count(*) FILTER (WHERE context_completeness = 'COMPLETE')
+                       round(100.0 * count(*) FILTER (WHERE context_completeness IN ('COMPLETE', 'CONFLICTED'))
                              / NULLIF(count(context_completeness), 0), 1)                    AS ctx_pct,
-                       -- failed because memory didn't supply the facts vs. facts were there, answer still wrong
-                       count(*) FILTER (WHERE passed = false AND context_completeness <> 'COMPLETE') AS mem_fail,
+                       count(*) FILTER (WHERE scored AND stale_facts IS NOT NULL)           AS stale_ctx,
+                       -- failed turns, by what memory gave the model:
+                       -- a needed fact missing (split by whether it was ever stored) | facts there plus a stale
+                       -- one | clean context and the answer was still wrong
+                       count(*) FILTER (WHERE passed = false
+                                        AND context_completeness IN ('PARTIAL', 'INSUFFICIENT')) AS mem_fail,
+                       count(*) FILTER (WHERE passed = false AND context_completeness IN ('PARTIAL', 'INSUFFICIENT')
+                                        AND stored_completeness <> 'COMPLETE')               AS write_fail,
+                       count(*) FILTER (WHERE passed = false AND context_completeness IN ('PARTIAL', 'INSUFFICIENT')
+                                        AND stored_completeness = 'COMPLETE')                AS read_fail,
+                       count(stored_completeness)                                           AS store_checked,
+                       count(*) FILTER (WHERE passed = false AND context_completeness = 'CONFLICTED') AS stale_fail,
                        count(*) FILTER (WHERE passed = false AND context_completeness = 'COMPLETE')  AS ans_fail,
+                       count(write_check)                                                   AS write_checks,
+                       count(*) FILTER (WHERE write_check = 'PASS')                         AS write_pass,
                        sum(input_tokens)  FILTER (WHERE event_type = 'chat')                 AS chat_in,
                        sum(output_tokens) FILTER (WHERE event_type = 'chat')                 AS chat_out,
                        coalesce(sum(input_tokens + output_tokens)

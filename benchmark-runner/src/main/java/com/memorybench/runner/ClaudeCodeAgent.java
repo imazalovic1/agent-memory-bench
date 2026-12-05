@@ -172,6 +172,26 @@ class ClaudeCodeAgent implements Agent {
         return new EndSessionResult(mode(), run.lastModel, 0, 0, 0, stored);
     }
 
+    /** CLAUDE.md and every memory file, one entry each (cc-mem only). */
+    @Override
+    public List<String> storedFacts(String userId) {
+        Run run = runs.get(userId);
+        if (!withMemory || run == null) {
+            return null;
+        }
+        return storedFacts(run);
+    }
+
+    private List<String> storedFacts(Run run) {
+        if (!withMemory) {
+            return null;
+        }
+        List<String> stored = new ArrayList<>();
+        readIfExists(run.worktree.resolve("CLAUDE.md"), stored);
+        memoryFiles(run.memoryDir).forEach(f -> readIfExists(f, stored));
+        return stored;
+    }
+
     /** Removes the worktree; the memory folder stays next to it for inspection. */
     @Override
     public void finish(String userId) {
@@ -240,9 +260,9 @@ class ClaudeCodeAgent implements Agent {
      */
     private List<String> memoryContext(Run run) {
         List<String> context = new ArrayList<>();
-        if (withMemory) {
-            readIfExists(run.worktree.resolve("CLAUDE.md"), context);
-            memoryFiles(run.memoryDir).forEach(f -> readIfExists(f, context));
+        List<String> stored = storedFacts(run);
+        if (stored != null) {
+            context.addAll(stored);
         }
         context.addAll(run.sessionHistory);
         return context;

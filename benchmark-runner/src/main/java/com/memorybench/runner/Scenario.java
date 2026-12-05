@@ -11,7 +11,8 @@ public record Scenario(String id, String description, List<Session> sessions, St
     // memoryFixture: folder under classpath cc-fixtures/ whose CLAUDE.md and memory/ seed Claude Code's
     // memory before the run (cc-mem only). Null means the run starts with empty memory.
 
-    public record Session(String id, String note, List<Turn> turns) {
+    /** @param expectMemory optional write-stage check, run against the agent's store after the session ends */
+    public record Session(String id, String note, List<Turn> turns, ExpectMemory expectMemory) {
     }
 
     public record Turn(String user, Expect expect) {
@@ -27,8 +28,17 @@ public record Scenario(String id, String description, List<Session> sessions, St
      * @param requiredFacts one regex per fact the answer needs, matched against the agent's memory context
      *                      (not the answer) to score context completeness. Patterns must fit both the
      *                      user's own words and the paraphrased facts smart memory stores.
+     * @param staleFacts    one regex per superseded fact. If one matches an entry in the memory context, the
+     *                      turn is CONFLICTED instead of COMPLETE: memory still offers the old value as current.
      */
     public record Expect(List<String> allOf, List<String> anyOf, List<String> noneOf, String judge,
-                         List<String> requiredFacts) {
+                         List<String> requiredFacts, List<String> staleFacts) {
+    }
+
+    /**
+     * @param contains each pattern must match at least one stored fact
+     * @param absent   no stored fact may match (stale values, small talk that should not have been kept)
+     */
+    public record ExpectMemory(List<String> contains, List<String> absent) {
     }
 }

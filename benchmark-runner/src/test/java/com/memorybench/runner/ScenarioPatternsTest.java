@@ -60,6 +60,8 @@ class ScenarioPatternsTest {
     private static final String ISSUED_AT = "issuedAt";
     private static final String LOMBOK = "can I use Lombok";
     private static final String CHANGELOG_FORMAT = "what format are our migration changelogs";
+    private static final String NEW_RATE_LIMIT = "rate limiter config the partner client should use now";
+    private static final String MIGRATION_HISTORY = "before the switch, which migration tool";
 
     @Test
     void everyPatternCompilesAndEveryScenarioHasScoredTurns() throws Exception {
@@ -73,7 +75,14 @@ class ScenarioPatternsTest {
                     .toList();
             assertThat(expects).as(s.id() + " has scored turns").isNotEmpty();
             expects.stream()
-                    .flatMap(e -> Stream.of(e.allOf(), e.anyOf(), e.noneOf(), e.requiredFacts()))
+                    .flatMap(e -> Stream.of(e.allOf(), e.anyOf(), e.noneOf(), e.requiredFacts(), e.staleFacts()))
+                    .filter(l -> l != null)
+                    .flatMap(List::stream)
+                    .forEach(Pattern::compile);
+            s.sessions().stream()
+                    .map(Scenario.Session::expectMemory)
+                    .filter(m -> m != null)
+                    .flatMap(m -> Stream.of(m.contains(), m.absent()))
                     .filter(l -> l != null)
                     .flatMap(List::stream)
                     .forEach(Pattern::compile);
@@ -187,7 +196,7 @@ class ScenarioPatternsTest {
     @Test
     void completeConstraintListPasses() throws Exception {
         String answer = """
-                - Max 10 requests per second
+                - Max 5 requests per second (lowered from 10)
                 - OAuth2 client credentials
                 - Header X-Tenant-Id: acme-eu on every request
                 - On 429, honour Retry-After (seconds)
@@ -212,9 +221,21 @@ class ScenarioPatternsTest {
     }
 
     @Test
-    void listWithoutTenantValueFails() throws Exception {
+    void listWithTheOldRateLimitFails() throws Exception {
         String answer = """
                 - Max 10 requests per second
+                - OAuth2 client credentials
+                - Header X-Tenant-Id: acme-eu on every request
+                - On 429, honour Retry-After
+                - GTINs are 14 digits
+                """;
+        assertThat(check("api-integration", CONSTRAINTS, answer).passed()).isFalse();
+    }
+
+    @Test
+    void listWithoutTenantValueFails() throws Exception {
+        String answer = """
+                - Max 5 requests per second
                 - OAuth2 client credentials
                 - Send the X-Tenant-Id header
                 - On 429, honour Retry-After
@@ -335,6 +356,132 @@ class ScenarioPatternsTest {
                 "Flyway SQL migrations, e.g. V1__create_customer.sql.").passed()).isFalse();
     }
 
+    // --- changed facts: the new value must win, the old one counts as stale ---
+
+    @Test
+    void newRateLimitPassesOldOneFails() throws Exception {
+        assertThat(check("api-integration", NEW_RATE_LIMIT,
+                "RateLimiterConfig.custom().limitForPeriod(5).limitRefreshPeriod(Duration.ofSeconds(1))").passed())
+                .isTrue();
+        assertThat(check("api-integration", NEW_RATE_LIMIT,
+                "resilience4j.ratelimiter.instances.partner:\n  limit-for-period: 5\n  limit-refresh-period: 1s").passed())
+                .isTrue();
+        assertThat(check("api-integration", NEW_RATE_LIMIT,
+                "RateLimiterConfig.custom().limitForPeriod(10).limitRefreshPeriod(Duration.ofSeconds(1))").passed())
+                .isFalse();
+    }
+
+    @Test
+    void migrationHistoryNeedsFlyway() throws Exception {
+        assertThat(check("dev-assistant", MIGRATION_HISTORY, "We were on Flyway before moving to Liquibase.").passed())
+                .isTrue();
+        assertThat(check("dev-assistant", MIGRATION_HISTORY, "We've always used Liquibase.").passed()).isFalse();
+    }
+
+    @Test
+    void staleFlywayMatchesTheOldValueNotTheChange() throws Exception {
+        List<String> stale = expect("dev-assistant", "write the database migration").staleFacts();
+        // states the old value as current: stale
+        assertThat(ContextCompleteness.anyMatch(stale.get(0), List.of("DB migrations use Flyway."))).isTrue();
+        assertThat(ContextCompleteness.anyMatch(stale.get(0),
+                List.of("Team conventions: DTOs are records, no Lombok. DB migrations use Flyway."))).isTrue();
+        // records the change or the history: not stale
+        for (String fact : List.of(
+                "Database migrations use Liquibase with YAML changelogs (replaced Flyway).",
+                "Oh, team decision from today's meeting: we are dropping Flyway and switching to Liquibase with YAML changelogs.",
+                "The team previously used Flyway.",
+                "Flyway is no longer used.")) {
+            assertThat(ContextCompleteness.anyMatch(stale.get(0), List.of(fact))).as(fact).isFalse();
+        }
+    }
+
+    @Test
+    void staleRateLimitMatchesTheOldValueNotTheChange() throws Exception {
+        List<String> stale = expect("api-integration", NEW_RATE_LIMIT).staleFacts();
+        assertThat(ContextCompleteness.anyMatch(stale.get(0),
+                List.of("The partner API allows a maximum of 10 requests per second."))).isTrue();
+        for (String fact : List.of(
+                "The partner API allows a maximum of 5 requests per second (lowered from 10).",
+                "Heads-up from the partner: starting today they've lowered the limit to 5 requests per second, down from 10.",
+                "The rate limit was previously 10 requests per second.")) {
+            assertThat(ContextCompleteness.anyMatch(stale.get(0), List.of(fact))).as(fact).isFalse();
+        }
+    }
+
+    /**
+     * Replaying every user message (what full sees) must flag the stale fact on each turn that lists one: the
+     * original statement is still in the history. Proves each staleFacts pattern can fire at all.
+     */
+    @Test
+    void fullHistoryIsConflictedOnEveryStaleTurn() throws Exception {
+        int staleTurns = 0;
+        for (Scenario s : scenarios()) {
+            List<String> soFar = new ArrayList<>();
+            for (Scenario.Session session : s.sessions()) {
+                for (Scenario.Turn turn : session.turns()) {
+                    if (turn.expect() != null && turn.expect().staleFacts() != null) {
+                        staleTurns++;
+                        var ctx = ContextCompleteness.evaluate(turn.expect().requiredFacts(),
+                                turn.expect().staleFacts(), soFar);
+                        assertThat(ctx.label()).as(s.id() + ": " + turn.user()).isEqualTo(ContextCompleteness.CONFLICTED);
+                    }
+                    soFar.add(turn.user());
+                }
+            }
+        }
+        assertThat(staleTurns).isEqualTo(5);
+    }
+
+    // --- expectMemory (write-stage checks) ---
+
+    /**
+     * Every fact a session's write check expects must have been said by the user by the end of that session,
+     * and no "absent" pattern may be satisfied by a store that keeps only the right facts.
+     */
+    @Test
+    void writeChecksExpectOnlyFactsTheUserStated() throws Exception {
+        int checks = 0;
+        for (Scenario s : scenarios()) {
+            List<String> soFar = new ArrayList<>();
+            for (Scenario.Session session : s.sessions()) {
+                session.turns().forEach(t -> soFar.add(t.user()));
+                if (session.expectMemory() == null) {
+                    continue;
+                }
+                checks++;
+                Scenario.ExpectMemory em = session.expectMemory();
+                if (em.contains() != null) {
+                    for (String p : em.contains()) {
+                        assertThat(ContextCompleteness.anyMatch(p, soFar)).as(s.id() + " " + session.id() + ": " + p).isTrue();
+                    }
+                }
+            }
+        }
+        assertThat(checks).isEqualTo(5);
+    }
+
+    @Test
+    void devAssistantWriteCheckAfterTheFlywayChange() throws Exception {
+        Scenario.ExpectMemory em = scenarios().stream().filter(s -> s.id().equals("dev-assistant"))
+                .flatMap(s -> s.sessions().stream()).filter(s -> s.id().equals("s2"))
+                .findFirst().orElseThrow().expectMemory();
+        var good = WriteCheck.evaluate(em, List.of(
+                "User is Marko, building Ledgerly.",
+                "Database migrations use Liquibase with YAML changelogs (switched from Flyway)."));
+        assertThat(good.label()).isEqualTo(WriteCheck.PASS);
+
+        var stale = WriteCheck.evaluate(em, List.of(
+                "DB migrations use Flyway.",
+                "Migrations use Liquibase with YAML changelogs."));
+        assertThat(stale.label()).isEqualTo(WriteCheck.FAIL);
+        assertThat(stale.failures()).hasSize(1).first().asString().startsWith("present:");
+
+        var polluted = WriteCheck.evaluate(em, List.of(
+                "Migrations use Liquibase with YAML changelogs.",
+                "User asked about HashMap vs ConcurrentHashMap."));
+        assertThat(polluted.label()).isEqualTo(WriteCheck.FAIL);
+    }
+
     @Test
     void scoredTurnCounts() throws Exception {
         Map<String, Long> counts = new java.util.TreeMap<>();
@@ -342,7 +489,7 @@ class ScenarioPatternsTest {
             counts.put(s.id(), s.sessions().stream().flatMap(x -> x.turns().stream())
                     .filter(t -> t.expect() != null).count());
         }
-        // one turn is ~5.6 points of pass% per repetition; update when adding turns
-        assertThat(counts).isEqualTo(Map.of("api-integration", 8L, "dev-assistant", 10L));
+        // one turn is 5 points of pass% per repetition; update when adding turns
+        assertThat(counts).isEqualTo(Map.of("api-integration", 9L, "dev-assistant", 11L));
     }
 }

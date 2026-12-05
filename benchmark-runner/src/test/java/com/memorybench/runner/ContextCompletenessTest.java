@@ -84,4 +84,27 @@ class ContextCompletenessTest {
                 List.of("We run Spring Boot 3.5.10", "requests go through RestClient"));
         assertThat(r.label()).isEqualTo(ContextCompleteness.INSUFFICIENT);
     }
+
+    @Test
+    void staleFactNextToTheNewOneIsConflicted() {
+        var r = ContextCompleteness.evaluate(List.of("Liquibase"), List.of("^(?![\\s\\S]*liquibase)[\\s\\S]*flyway"),
+                List.of("Migrations use Flyway.", "Migrations use Liquibase."));
+        assertThat(r.label()).isEqualTo(ContextCompleteness.CONFLICTED);
+        assertThat(r.staleFacts()).hasSize(1);
+        assertThat(r.missingFacts()).isEmpty();
+    }
+
+    @Test
+    void staleFactWithoutTheNewOneIsStillInsufficient() {
+        // missing facts decide the label; the stale one is still reported
+        var r = ContextCompleteness.evaluate(List.of("Liquibase"), List.of("flyway"), List.of("Migrations use Flyway."));
+        assertThat(r.label()).isEqualTo(ContextCompleteness.INSUFFICIENT);
+        assertThat(r.staleFacts()).containsExactly("flyway");
+    }
+
+    @Test
+    void noStalePatternsMeansComplete() {
+        assertThat(ContextCompleteness.evaluate(List.of("Liquibase"), null, List.of("Liquibase")).label())
+                .isEqualTo(ContextCompleteness.COMPLETE);
+    }
 }

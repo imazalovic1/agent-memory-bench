@@ -53,6 +53,7 @@ public final class Dtos {
         }
     }
 
-    public record FactsView(String userId, List<String> facts) {
+    /** mode tells the caller whether facts is a real store (SMART) or always empty. */
+    public record FactsView(String userId, MemoryMode mode, List<String> facts) {
     }
 }

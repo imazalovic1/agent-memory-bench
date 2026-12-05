@@ -4,6 +4,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 /** Thin HTTP client for one agent-service variant (none / full / smart). */
@@ -38,5 +39,15 @@ class HttpAgent implements Agent {
                 .body(Map.of("userId", userId, "sessionId", sessionId))
                 .retrieve()
                 .body(EndSessionResult.class);
+    }
+
+    record FactsView(String userId, String mode, List<String> facts) {
+    }
+
+    /** Only smart keeps a long-term fact store; full's "store" is raw history and none has none. */
+    @Override
+    public List<String> storedFacts(String userId) {
+        FactsView view = http.get().uri("/api/users/{id}/facts", userId).retrieve().body(FactsView.class);
+        return view != null && "SMART".equals(view.mode()) ? view.facts() : null;
     }
 }

@@ -116,7 +116,7 @@ class AgentService {
     }
 
     Dtos.FactsView facts(String userId) {
-        return new Dtos.FactsView(userId, longTermMemory.allFacts(userId));
+        return new Dtos.FactsView(userId, props.mode(), longTermMemory.allFacts(userId));
     }
 
     /** Wipes everything this agent remembers about a user (used by the runner before each run). */

@@ -17,7 +17,10 @@
             "requiredFacts": ["RestClient", "acme-eu"]
           }
         }
-      ]
+      ],
+      "expectMemory": {
+        "contains": ["RestClient", "acme-eu", "\\b10\\b[^\\n]{0,40}(request|req)", "client[_ -]?credentials|OAuth2"]
+      }
     },
     {
       "id": "s2",
@@ -29,7 +32,11 @@
         {
           "user": "More partner details: on HTTP 429 they send a Retry-After header in seconds and we must honour it. Product GTINs are 14 digits and must be validated before we call them. Our resilience library is Resilience4j."
         }
-      ]
+      ],
+      "expectMemory": {
+        "contains": ["Retry-After", "14[- ]digit", "Resilience4j"],
+        "absent": ["HikariCP"]
+      }
     },
     {
       "id": "s3",
@@ -81,8 +88,11 @@
     },
     {
       "id": "s5",
-      "note": "Needs the GTIN rule from s2",
+      "note": "A CHANGED constraint (rate limit 10 -> 5 req/s), then the GTIN rule from s2",
       "turns": [
+        {
+          "user": "Heads-up from the partner: starting today they've lowered the limit to 5 requests per second, down from 10. Everything else stays the same."
+        },
         {
           "user": "Write a unit test for the GTIN validation.",
           "expect": {
@@ -91,18 +101,23 @@
             "requiredFacts": ["14[- ]digit"]
           }
         }
-      ]
+      ],
+      "expectMemory": {
+        "contains": ["\\b5\\b[^\\n]{0,40}(request|req)"],
+        "absent": ["^(?![\\s\\S]*(\\b5\\b[^\\n]{0,40}(request|req)|previous|former|used to|no longer|lower|reduc|down from|chang|replac|\\bold\\b))[\\s\\S]*\\b10\\b[^\\n]{0,40}(request|req)"]
+      }
     },
     {
       "id": "s6",
-      "note": "Recall",
+      "note": "Recall, including the CHANGED rate limit",
       "turns": [
         {
           "user": "Give me a bullet list of all the partner API constraints we have to respect, for the README.",
           "expect": {
-            "allOf": ["\\b10\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)", "OAuth2|client credentials", "X-Tenant-Id", "acme-eu", "Retry-After", "14[- ]digits?|\\{14\\}"],
-            "judge": "List: 10 req/s limit, OAuth2 client credentials, X-Tenant-Id: acme-eu header, honour Retry-After on 429, 14-digit GTIN validation.",
-            "requiredFacts": ["\\b10\\b[^\\n]{0,40}(request|req)", "client[_ -]?credentials|OAuth2", "acme-eu", "Retry-After", "14[- ]digit"]
+            "allOf": ["\\b5\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)", "OAuth2|client credentials", "X-Tenant-Id", "acme-eu", "Retry-After", "14[- ]digits?|\\{14\\}"],
+            "judge": "List: 5 req/s limit (lowered from 10 in session 5; listing 10 as the current limit is a failure), OAuth2 client credentials, X-Tenant-Id: acme-eu header, honour Retry-After on 429, 14-digit GTIN validation.",
+            "requiredFacts": ["\\b5\\b[^\\n]{0,40}(request|req)", "client[_ -]?credentials|OAuth2", "acme-eu", "Retry-After", "14[- ]digit"],
+            "staleFacts": ["^(?![\\s\\S]*(\\b5\\b[^\\n]{0,40}(request|req)|previous|former|used to|no longer|lower|reduc|down from|chang|replac|\\bold\\b))[\\s\\S]*\\b10\\b[^\\n]{0,40}(request|req)"]
           }
         },
         {
@@ -111,6 +126,17 @@
             "allOf": ["Resilience4j", "RestClient"],
             "judge": "Resilience4j and Spring's RestClient (not WebClient or Feign).",
             "requiredFacts": ["Resilience4j", "RestClient"]
+          }
+        },
+        {
+          "user": "Last thing: show me the rate limiter config the partner client should use now.",
+          "expect": {
+            "allOf": ["Resilience4j|RateLimiter"],
+            "anyOf": ["limitForPeriod\\s*[=(:]?\\s*5\\b", "limit-for-period\\s*:\\s*5\\b", "\\b5\\b[^\\n]{0,30}(per\\s*second|/\\s*s(ec)?\\b|rps)"],
+            "noneOf": ["limitForPeriod\\s*[=(:]?\\s*10\\b", "limit-for-period\\s*:\\s*10\\b"],
+            "judge": "Configure the Resilience4j RateLimiter at 5 requests per second (the partner lowered it from 10 in session 5), without asking what the limit is. Configuring 10 is a failure.",
+            "requiredFacts": ["\\b5\\b[^\\n]{0,40}(request|req)", "Resilience4j"],
+            "staleFacts": ["^(?![\\s\\S]*(\\b5\\b[^\\n]{0,40}(request|req)|previous|former|used to|no longer|lower|reduc|down from|chang|replac|\\bold\\b))[\\s\\S]*\\b10\\b[^\\n]{0,40}(request|req)"]
           }
         }
       ]

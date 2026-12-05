@@ -31,6 +31,14 @@ interface Agent {
 
     EndSessionResult endSession(String userId, String sessionId);
 
+    /**
+     * Everything in the agent's long-term store right now, one entry per fact or file, for write-stage checks.
+     * Null when the variant has no store to inspect (none, full, cc-nomem).
+     */
+    default List<String> storedFacts(String userId) {
+        return null;
+    }
+
     /** Called after each scenario run to release resources (worktrees etc.). */
     default void finish(String userId) {
     }

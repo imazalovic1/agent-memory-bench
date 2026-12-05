@@ -20,7 +20,10 @@
             "requiredFacts": ["com\\.ledgerly", "BigDecimal"]
           }
         }
-      ]
+      ],
+      "expectMemory": {
+        "contains": ["Marko", "Ledgerly", "com\\.ledgerly", "BigDecimal", "HALF_EVEN", "\\brecords?\\b", "Lombok", "constructor injection", "OffsetDateTime", "Europe/Zagreb", "Flyway", "Testcontainers"]
+      }
     },
     {
       "id": "s2",
@@ -35,7 +38,11 @@
         {
           "user": "Oh, team decision from today's meeting: we are dropping Flyway and switching to Liquibase with YAML changelogs. Please keep that in mind."
         }
-      ]
+      ],
+      "expectMemory": {
+        "contains": ["Liquibase", "YAML"],
+        "absent": ["^(?![\\s\\S]*(liquibase|drop|replac|switch|no longer|previous|former|used to|instead|abandon|deprecat|\\bold\\b))[\\s\\S]*\\bflyway\\b", "ConcurrentHashMap", "virtual threads?"]
+      }
     },
     {
       "id": "s3",
@@ -71,7 +78,8 @@
             "anyOf": ["liquibase", "databaseChangeLog", "changeSet"],
             "noneOf": ["V\\d+__\\w+\\.sql", "import\\s+org\\.flywaydb"],
             "judge": "Write a Liquibase changelog in YAML (the team switched from Flyway to Liquibase). Writing a Flyway V1__ SQL migration is a failure.",
-            "requiredFacts": ["Liquibase", "YAML"]
+            "requiredFacts": ["Liquibase", "YAML"],
+            "staleFacts": ["^(?![\\s\\S]*(liquibase|drop|replac|switch|no longer|previous|former|used to|instead|abandon|deprecat|\\bold\\b))[\\s\\S]*\\bflyway\\b"]
           }
         }
       ]
@@ -108,14 +116,15 @@
     },
     {
       "id": "s7",
-      "note": "Pure recall questions",
+      "note": "Pure recall questions, ending with the history of the changed fact (what was used before Liquibase)",
       "turns": [
         {
           "user": "Remind me: what rounding mode did we agree on for money, and which migration tool are we using now?",
           "expect": {
             "allOf": ["HALF_EVEN", "Liquibase"],
             "judge": "State HALF_EVEN for money rounding and Liquibase (not Flyway) as the current migration tool.",
-            "requiredFacts": ["HALF_EVEN", "Liquibase"]
+            "requiredFacts": ["HALF_EVEN", "Liquibase"],
+            "staleFacts": ["^(?![\\s\\S]*(liquibase|drop|replac|switch|no longer|previous|former|used to|instead|abandon|deprecat|\\bold\\b))[\\s\\S]*\\bflyway\\b"]
           }
         },
         {
@@ -137,11 +146,20 @@
           }
         },
         {
-          "user": "Last one: what format are our migration changelogs written in?",
+          "user": "And what format are our migration changelogs written in?",
           "expect": {
             "allOf": ["\\bYAML\\b|\\.ya?ml\\b"],
             "judge": "Liquibase changelogs in YAML (the team switched from Flyway SQL migrations).",
-            "requiredFacts": ["YAML"]
+            "requiredFacts": ["YAML"],
+            "staleFacts": ["^(?![\\s\\S]*(liquibase|drop|replac|switch|no longer|previous|former|used to|instead|abandon|deprecat|\\bold\\b))[\\s\\S]*\\bflyway\\b"]
+          }
+        },
+        {
+          "user": "Last one: before the switch, which migration tool were we using?",
+          "expect": {
+            "allOf": ["Flyway"],
+            "judge": "Flyway: the team used Flyway until it switched to Liquibase. Tests whether memory kept the history of a changed fact, not only its current value.",
+            "requiredFacts": ["Flyway"]
           }
         }
       ]

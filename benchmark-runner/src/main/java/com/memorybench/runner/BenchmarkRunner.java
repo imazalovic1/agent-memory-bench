@@ -117,17 +117,29 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
                 Evaluator.Verdict v = null;
                 ContextCompleteness.Result ctx = null;
+                ContextCompleteness.Result stored = null;
                 if (turn.expect() != null) {
                     List<String> context = new ArrayList<>(earlierUserMessages);
                     context.addAll(thisSession);
                     v = evaluator.evaluate(turn.expect(), turn.user(), r.answer(), context);
-                    if (turn.expect().requiredFacts() != null && !turn.expect().requiredFacts().isEmpty()) {
-                        ctx = ContextCompleteness.evaluate(turn.expect().requiredFacts(), r.memoryContext());
+                    List<String> required = turn.expect().requiredFacts();
+                    if (required != null && !required.isEmpty()) {
+                        ctx = ContextCompleteness.evaluate(required, turn.expect().staleFacts(), r.memoryContext());
+                        // Was each needed fact in the store at all (or said in this session)? Splits a memory
+                        // failure into "never written" and "written but not retrieved".
+                        List<String> storeNow = client.storedFacts(userId);
+                        if (storeNow != null) {
+                            List<String> available = new ArrayList<>(storeNow);
+                            available.addAll(thisSession);
+                            stored = ContextCompleteness.evaluate(required, available);
+                        }
                     }
                     String outcome = v.passed() == null ? "JUDGE_ERROR" : v.passed() ? "PASS" : "FAIL";
-                    log.info("[{}] {} {} turn {}: {} {} ctx={}{}", variant, scenario.id(), session.id(), t,
+                    log.info("[{}] {} {} turn {}: {} {} ctx={}{}{} stored={}", variant, scenario.id(), session.id(), t,
                             outcome, v.failedChecks(), ctx == null ? "-" : ctx.label(),
-                            ctx == null || ctx.missingFacts().isEmpty() ? "" : " missing=" + ctx.missingFacts());
+                            ctx == null || ctx.missingFacts().isEmpty() ? "" : " missing=" + ctx.missingFacts(),
+                            ctx == null || ctx.staleFacts().isEmpty() ? "" : " stale=" + ctx.staleFacts(),
+                            stored == null ? "-" : stored.label());
                 }
 
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), t,
@@ -138,7 +150,10 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
                         v != null, v == null ? null : v.passed(), v == null ? null : v.askedForKnownInfo(),
                         v == null ? null : v.judgeError(), r.retrievedFacts(), null,
                         ctx == null ? null : ctx.label(),
-                        ctx == null || ctx.missingFacts().isEmpty() ? null : String.join("; ", ctx.missingFacts()),
+                        ctx == null ? null : joinOrNull(ctx.missingFacts()),
+                        ctx == null ? null : joinOrNull(ctx.staleFacts()),
+                        stored == null ? null : stored.label(),
+                        null, null,
                         v == null ? null : String.join("; ", v.failedChecks()),
                         v == null ? null : v.reason(), turn.user(), r.answer(),
                         r.numTurns(), r.cacheReadTokens(), r.cacheWriteTokens()));
@@ -147,13 +162,23 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
             }
 
             Agent.EndSessionResult m = client.endSession(userId, session.id());
+            WriteCheck.Result wc = null;
+            if (session.expectMemory() != null) {
+                List<String> storeNow = client.storedFacts(userId);
+                if (storeNow != null) {
+                    wc = WriteCheck.evaluate(session.expectMemory(), storeNow);
+                    log.info("[{}] {} {} write check: {}{}", variant, scenario.id(), session.id(), wc.label(),
+                            wc.failures().isEmpty() ? "" : " " + wc.failures());
+                }
+            }
             // smart: tokens spent on consolidation; cc-mem: memory files Claude Code wrote (no extra tokens)
-            if (m.inputTokens() + m.outputTokens() > 0 || m.factsStored() > 0) {
+            if (m.inputTokens() + m.outputTokens() > 0 || m.factsStored() > 0 || wc != null) {
                 store.save(new ResultStore.Event(runId, variant, scenario.id(), rep, s + 1, session.id(), null,
                         "memory", m.model(), m.inputTokens(), m.outputTokens(),
                         props.cost(m.model(), m.inputTokens(), m.outputTokens()), m.latencyMs(),
-                        false, null, null, null, null, m.factsStored(), null, null, null, null, null, null,
-                        null, null, null));
+                        false, null, null, null, null, m.factsStored(), null, null, null, null,
+                        wc == null ? null : wc.label(), wc == null ? null : joinOrNull(wc.failures()),
+                        null, null, null, null, null, null, null));
             }
             earlierUserMessages.addAll(thisSession);
         }
@@ -176,22 +201,30 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
 
     private void printReport(String runId) {
         StringBuilder sb = new StringBuilder("\n\n=== RESULTS run=").append(runId).append(" ===\n");
-        String format = "%-8s %4s %7s %7s %6s %6s %5s %6s %6s %8s %6s %6s %10s %9s %9s %10s %9s %6s%n";
+        String format = "%-8s %4s %7s %7s %6s %6s %5s %6s %6s %6s %6s %6s %7s %6s %7s %6s %7s %10s %9s %9s %10s %9s %6s%n";
         sb.append(String.format(format, "variant", "reps", "scored", "pass%", "min%", "max%", "sd",
-                "errors", "asked", "ctx%", "mem_f", "ans_f", "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms",
-                "turns"));
+                "errors", "asked", "ctx%", "stale", "mem_f", "write_f", "read_f", "stale_f", "ans_f", "wr_chk",
+                "chat_in", "chat_out", "mem_tok", "cost_usd", "avg_ms", "turns"));
         for (Map<String, Object> row : store.summary(runId)) {
+            boolean hasStore = ((Number) row.get("store_checked")).longValue() > 0;
+            Object writeChecks = ((Number) row.get("write_checks")).longValue() == 0 ? "-"
+                    : row.get("write_pass") + "/" + row.get("write_checks");
             sb.append(String.format(format,
                     row.get("variant"), cell(row, "reps"), row.get("scored_turns"), cell(row, "pass_pct"),
                     cell(row, "min_pct"), cell(row, "max_pct"), cell(row, "sd_pct"),
                     row.get("judge_errors"), row.get("asked_known"),
-                    cell(row, "ctx_pct"), row.get("mem_fail"), row.get("ans_fail"),
+                    cell(row, "ctx_pct"), row.get("stale_ctx"), row.get("mem_fail"),
+                    hasStore ? row.get("write_fail") : "-", hasStore ? row.get("read_fail") : "-",
+                    row.get("stale_fail"), row.get("ans_fail"), writeChecks,
                     row.get("chat_in"), row.get("chat_out"), row.get("memory_tokens"),
                     row.get("cost_usd"), row.get("avg_latency_ms"), cell(row, "avg_turns")));
         }
         sb.append("min/max/sd: pass% across repetitions. A gap between variants within that range is likely noise.\n");
-        sb.append("ctx%: turns where memory put every needed fact in context. Failed turns split into "
-                + "mem_f (facts missing from context) and ans_f (facts there, answer still wrong).\n");
+        sb.append("ctx%: turns where memory put every needed fact in context. stale: turns whose context also "
+                + "offered a superseded value as current.\n");
+        sb.append("Failed turns: mem_f (a needed fact missing from context) = write_f (it was never stored) "
+                + "+ read_f (stored, not retrieved); stale_f (facts there, plus a stale one); ans_f (clean context, "
+                + "answer still wrong). wr_chk: end-of-session store checks passed. '-' = variant has no store.\n");
 
         sb.append("\nAvg input tokens per request, by session:\n");
         Map<Object, Map<Object, Object>> pivot = new TreeMap<>();
@@ -210,6 +243,10 @@ class BenchmarkRunner implements CommandLineRunner, ExitCodeGenerator {
             sb.append('\n');
         });
         log.info(sb.toString());
+    }
+
+    private static String joinOrNull(List<String> items) {
+        return items == null || items.isEmpty() ? null : String.join("; ", items);
     }
 
     /** "-" instead of "null" for values that don't exist yet, e.g. sd with a single repetition. */
